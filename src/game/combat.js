@@ -179,8 +179,10 @@ export function createCombat(ctx) {
       const col = reaction.color;
       emit('reaction', { id: reaction.id, name: reaction.name, pos: { x: enemy.pos.x, y: enemy.pos.y + 1.4, z: enemy.pos.z }, color: col });
       ctx.labels?.callout?.(_focus, reaction.name, col);
-      ctx.fx?.ring(enemy.pos, { color: col, radius: reaction.aoeRadius || 3.2, life: 0.5, from: 0.25 });
-      ctx.fx?.burst(_focus, { color: col, count: 26, speed: 9.5, size: 0.55, life: 0.55, gravity: 4, up: 0.35 });
+      // Restrained on purpose: one reaction already blooms hard against the dusk/noon
+      // exposure, and two overlapping reactions used to white out the whole mid-screen.
+      ctx.fx?.ring(enemy.pos, { color: col, radius: reaction.aoeRadius || 3.2, life: 0.5, from: 0.25, opacity: 0.5 });
+      ctx.fx?.burst(_focus, { color: col, count: 14, speed: 8.5, size: 0.34, life: 0.5, gravity: 4, up: 0.35 });
       ctx.audio?.playSfx('reaction', { id: reaction.id });
       ctx.hitstop?.(0.07);
       ctx.shake?.(0.36);
@@ -189,23 +191,23 @@ export function createCombat(ctx) {
         case 'bind': {
           enemy.frozenUntil = Math.max(enemy.frozenUntil, t + (enemy.elite ? reaction.freeze.elite : reaction.freeze.normal));
           ctx.audio?.playSfx('freeze');
-          ctx.fx?.ring(enemy.pos, { color: '#c9f2ff', radius: 2.2, life: 0.5, from: 0.2 });
-          ctx.fx?.burst(_focus, { color: '#dff8ff', count: 14, speed: 4, size: 0.42, life: 0.6, gravity: 2 });
+          ctx.fx?.ring(enemy.pos, { color: '#c9f2ff', radius: 2.2, life: 0.5, from: 0.2, opacity: 0.45 });
+          ctx.fx?.burst(_focus, { color: '#dff8ff', count: 8, speed: 4, size: 0.3, life: 0.55, gravity: 2 });
           break;
         }
         case 'fracture': {
           enemy.fracturedUntil = Math.max(enemy.fracturedUntil, t + reaction.fracture.duration);
-          ctx.fx?.ring(enemy.pos, { color: '#e3ccff', radius: 2.6, life: 0.45, from: 0.2 });
+          ctx.fx?.ring(enemy.pos, { color: '#e3ccff', radius: 2.6, life: 0.45, from: 0.2, opacity: 0.5 });
           break;
         }
         case 'crystal': {
           grantShield(active, reaction.shield.pct, reaction.shield.duration);
-          ctx.fx?.ring(enemy.pos, { color: '#ffd67a', radius: 2.8, life: 0.5, from: 0.2 });
+          ctx.fx?.ring(enemy.pos, { color: '#ffd67a', radius: 2.8, life: 0.5, from: 0.2, opacity: 0.5 });
           break;
         }
         case 'spread': {
           const el = reaction.spreadElement;
-          ctx.fx?.ring(enemy.pos, { color: '#bff7e8', radius: reaction.spread.radius, life: 0.5, from: 0.4 });
+          ctx.fx?.ring(enemy.pos, { color: '#bff7e8', radius: reaction.spread.radius, life: 0.5, from: 0.4, opacity: 0.5 });
           for (const other of ctx.enemies.list) {
             if (!other.alive || other === enemy) continue;
             const d = Math.hypot(other.pos.x - enemy.pos.x, other.pos.z - enemy.pos.z);
@@ -232,20 +234,20 @@ export function createCombat(ctx) {
           break;
         }
         case 'blast': {
-          ctx.fx?.ring(enemy.pos, { color: '#ff9a5e', radius: reaction.aoeRadius, life: 0.55, from: 0.3 });
-          ctx.fx?.burst(_focus, { color: '#ffc27a', count: 26, speed: 11, size: 0.6, life: 0.55, gravity: 3, up: 0.5 });
+          ctx.fx?.ring(enemy.pos, { color: '#ff9a5e', radius: reaction.aoeRadius, life: 0.55, from: 0.3, opacity: 0.5 });
+          ctx.fx?.burst(_focus, { color: '#ffc27a', count: 14, speed: 10, size: 0.38, life: 0.5, gravity: 3, up: 0.5 });
           splashDamage(enemy.pos, reaction.aoeRadius, total * 0.5, element, { exclude: enemy, from: enemy.pos, color: '#ffb27a' });
           ctx.shake?.(0.5);
           break;
         }
         case 'scald': {
-          ctx.fx?.ring(enemy.pos, { color: '#ffd2a8', radius: reaction.aoeRadius, life: 0.5, from: 0.3 });
+          ctx.fx?.ring(enemy.pos, { color: '#ffd2a8', radius: reaction.aoeRadius, life: 0.5, from: 0.3, opacity: 0.5 });
           splashDamage(enemy.pos, reaction.aoeRadius, total * 0.5, element, { exclude: enemy, from: enemy.pos, color: '#ffcf9e' });
           break;
         }
         case 'shatter': {
-          ctx.fx?.burst(_focus, { color: '#ffffff', count: 18, speed: 12, size: 0.4, life: 0.45, gravity: 9, up: 0.5 });
-          ctx.fx?.ring(enemy.pos, { color: '#ffe9dc', radius: 3, life: 0.45, from: 0.2 });
+          ctx.fx?.burst(_focus, { color: '#d9ecff', count: 10, speed: 11, size: 0.28, life: 0.42, gravity: 9, up: 0.5 });
+          ctx.fx?.ring(enemy.pos, { color: '#ffe9dc', radius: 3, life: 0.45, from: 0.2, opacity: 0.45 });
           ctx.shake?.(0.5);
           break;
         }

@@ -99,7 +99,7 @@ export function createParticles(scene) {
     rings.push({ mesh, active: false, life: 0, maxLife: 0.45, radius: 3, from: 0.2 });
   }
   let ringCursor = 0;
-  function ring(pos, { color = '#ffffff', radius = 3, life = 0.45, y = 0.1, from = 0.25, flat = true, thickness = 1 } = {}) {
+  function ring(pos, { color = '#ffffff', radius = 3, life = 0.45, y = 0.1, from = 0.25, flat = true, thickness = 1, opacity = 0.95 } = {}) {
     const r = rings[ringCursor];
     ringCursor = (ringCursor + 1) % RINGS;
     r.active = true;
@@ -107,7 +107,8 @@ export function createParticles(scene) {
     r.mesh.position.set(pos.x, pos.y + y, pos.z);
     r.mesh.rotation.set(flat ? 0 : Math.PI / 2, 0, 0);
     r.mesh.material.color.set(color);
-    r.mesh.material.opacity = 0.95;
+    r.mesh.material.opacity = opacity;
+    r.baseOpacity = opacity;
     r.life = life;
     r.maxLife = life;
     r.radius = radius;
@@ -226,7 +227,7 @@ export function createParticles(scene) {
       const t = 1 - r.life / r.maxLife;
       const e = 1 - (1 - t) * (1 - t);
       r.mesh.scale.setScalar(r.from + (r.radius - r.from) * e);
-      r.mesh.material.opacity = 0.95 * (1 - t) * (1 - t);
+      r.mesh.material.opacity = (r.baseOpacity ?? 0.95) * (1 - t) * (1 - t);
     }
     for (const s of slashes) {
       if (!s.active) continue;

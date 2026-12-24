@@ -320,6 +320,10 @@ async function main() {
   const heart = await ev(() => { const b = window.__aetherwild.ctx.worldObjects.beacons.find((x) => x.id === 'heartfield'); return { x: b.x, z: b.z }; });
   const dHeart = Math.hypot(s.player.x - heart.x, s.player.z - heart.z);
   check('9. Travel to Heartfield returns to playing near its beacon', s.mode === 'playing' && dHeart < 6 && s.region === 'heartfield', `mode=${s.mode} dist=${dHeart.toFixed(1)}m region=${s.region}`);
+  // Entering a region swaps in that region's own wild population (Cindercrag's were retired).
+  const wilds = s.enemies.filter((e) => e.alive);
+  const heartSpecies = new Set(['sparkit', 'breezle', 'glimmoth']);
+  check('9. Region change swaps in the new region wild population', wilds.length > 0 && wilds.every((e) => heartSpecies.has(e.speciesId) && e.elite === false), `wilds=${wilds.map((e) => `${e.speciesId}:L${e.level || '?'}`).join(',')}`);
 
   // ===================================================================
   // 10. Pause / pointer-lock loss freezes gameplay; Tab does nothing while paused

@@ -68,6 +68,14 @@ const ctx = {
     sky.setMood(regionId);
     ctx.audio?.setRegion?.(regionId);
     ctx.audio?.playSfx?.('banner');
+    // Each region has its own wild population. Walking or fast-travelling into a new
+    // region retires the previous region's wilds and seeds this one's encounter table.
+    // This runs on every region change regardless of mode: fast travel teleports while
+    // the travel modal still owns the mode, and reviving can return you to a beacon in
+    // another region. `wildRegion` makes it idempotent if the region was already seeded.
+    if (ctx.enemies && ctx.enemies.wildRegion !== regionId) {
+      ctx.enemies.spawnRegion(regionId);
+    }
     store.emit('regionChanged', { regionId });
   },
   onOpenTravel(beaconId) { onOpenTravel(beaconId); },
@@ -355,6 +363,7 @@ let last = performance.now();
 let realTime = 0;
 let titleT = 0;
 let rosterModels = [];
+const perf = { calls: 0, triangles: 0, points: 0, lines: 0, lastFrameMs: 0, samples: [] };
 
 function titleCamera(dt) {
   const b = heartBeacon;
@@ -398,7 +407,8 @@ function previewRoster() {
 }
 
 function frame(nowMs) {
-  const dt = Math.min((nowMs - last) / 1000, 0.05);
+  const rawDt = Math.max(0, (nowMs - last) / 1000);
+  const dt = Math.min(rawDt, 0.05);
   last = nowMs;
   realTime += dt;
   const mode = store.get().mode;
@@ -417,6 +427,14 @@ function frame(nowMs) {
   props.update(dt, ctx.player.pos);
   fx.update(dt, camera);
   view.render(dt);
+  const info = view.renderer.info.render;
+  perf.calls = info.calls;
+  perf.triangles = info.triangles;
+  perf.points = info.points || 0;
+  perf.lines = info.lines || 0;
+  perf.lastFrameMs = rawDt * 1000;
+  perf.samples.push(rawDt * 1000);
+  if (perf.samples.length > 600) perf.samples.shift();
   labels.update(dt);
   ctx.hud.update(dt);
   input.endFrame();
@@ -450,7 +468,7 @@ function snapshot() {
     player: { x: p.pos.x, y: p.pos.y, z: p.pos.z, state: p.state, stamina: p.stamina, grounded: p.state === 'ground' },
     enemies: ctx.enemies.list.map((e) => ({
       id: e.id, speciesId: e.speciesId, hp: e.hp, maxHp: e.maxHp, state: e.state, aura: e.aura?.element || null,
-      weakened: e.weakened, alive: e.alive, elite: !!e.elite,
+      weakened: e.weakened, alive: e.alive, elite: !!e.elite, level: e.level, wild: !!e.wild,
       frozen: (e.frozenUntil || 0) > ctx.now, fractured: (e.fracturedUntil || 0) > ctx.now,
     })),
     orbInFlight: ctx.capture.orbInFlight, captureCount: st.stats.captures,
@@ -461,7 +479,19 @@ function snapshot() {
 
 const hooks = {
   ctx, store, input, audio: ctx.audio, snapshot,
-  LAKE, PLAY_RADIUS, SPAWN,
+  LAKE, PLAY_RADIUS, SPAWN, heightAt,
+  perf() {
+    const s = perf.samples;
+    const avg = s.length ? s.reduce((a, b) => a + b, 0) / s.length : 0;
+    const sorted = [...s].sort((a, b) => a - b);
+    return {
+      calls: perf.calls, triangles: perf.triangles, points: perf.points, lines: perf.lines,
+      lastFrameMs: +perf.lastFrameMs.toFixed(2), avgFrameMs: +avg.toFixed(2), medianFrameMs: +(sorted[Math.floor(sorted.length / 2)] || 0).toFixed(2),
+      fps: avg > 0 ? +(1000 / avg).toFixed(1) : 0, samples: s.length,
+      drawBuffers: view.renderer.info.memory.geometries, textures: view.renderer.info.memory.textures,
+    };
+  },
+  resetPerf() { perf.samples.length = 0; },
   start(speciesId = 'cindercub') {
     const s = store.get();
     const fresh = createInitialState();

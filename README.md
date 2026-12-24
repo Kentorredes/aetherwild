@@ -71,6 +71,8 @@ Open the dev or preview URL in a desktop browser, click **Begin Journey**, pick 
 | `npm run preview` | Preview the production build on port 4173 |
 | `npm test` | Vitest unit tests (pure logic: rules, reactions, capture, state, terrain, math) |
 | `npm run smoke` | End-to-end Playwright smoke test against `vite preview` (boots its own preview on port 4173, or uses `BASE_URL`) |
+| `node tests/capture.mjs` | Dev tool (dev server running): regenerates the `docs/screenshots/14-*.png` visual-QA shots |
+| `node tests/perf.mjs` | Dev tool (dev server running): prints draw calls, triangles and frame time per scene |
 
 The smoke test walks the full loop in a real browser: boot → starter select → keyboard traversal and swimming → border clamp → the reaction table → capture and the double-throw guard → overflow to the Stable → party menu levelling and swapping → Beacon awaken, rest and fast travel → pause on pointer-lock loss with a frozen simulation → party wipe and revive → reload with fresh state. It writes step screenshots to `docs/screenshots/smoke-*.png`.
 
@@ -100,16 +102,40 @@ docs/
   superpowers/plans/     implementation plan
   screenshots/           captured verification screenshots
 tests/
-  smoke.mjs              end-to-end smoke test
+  smoke.mjs              end-to-end smoke test (npm run smoke)
+  capture.mjs            dev tool: regenerates the 1440x900 docs/screenshots/14-*.png QA shots
+  perf.mjs               dev tool: logs draw calls, triangles and frame time per scene
   shot.mjs               one-off screenshot helper
 ```
+
+`capture.mjs` and `perf.mjs` expect a dev server on `http://localhost:5173` (`npm run dev`) and use the real GPU via ANGLE/D3D11 when available.
 
 ## Notes
 
 - Game state lives only in memory; reloading starts fresh from the title screen.
-- Debug hooks are exposed on `window.__aetherwild` (snapshot, start, teleport, spawn, reactions/capture helpers, UI click helpers) and drive the smoke test.
-- Performance is tuned for a 160-draw-call / 350k-triangle frame budget; see the numbers below.
+- Each region keeps its own wild population: walking or fast-travelling into a region retires the previous region's wilds and seeds the new region's encounter table.
+- Debug hooks are exposed on `window.__aetherwild` (`snapshot`, `start`, `teleport`, `spawn`, reaction/capture helpers, `perf`, UI helpers) and drive the smoke test and dev tools.
 
-### Performance snapshot
+## Performance
 
-See [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) for the measured draw calls, triangle count and frame time on the reference machine.
+Budget: fewer than 160 draw calls and 350k triangles per frame, 1440×900, DPR capped at 1.75. `renderer.info.render` is reset once per frame in `src/engine/renderer.js` and read after the full composer chain, so the numbers below include the scene, the directional shadow map and the bloom passes. Measured with `node tests/perf.mjs gpu` (headless Chromium 1440×900, DPR 1, ANGLE/D3D11 on an NVIDIA GeForce RTX 4060; frame time is the mean of 3–5 s samples, paced by `requestAnimationFrame` at 16.7 ms):
+
+| Scene | Draw calls | Triangles | Avg frame | FPS |
+|---|---|---|---|---|
+| Heartfield spawn, idle (5 s) | 82 | 126,352 | 16.67 ms | 60.0 |
+| Heartfield, player + 3 Sparkits in melee range (5 s) | 119 | 135,906 | 16.72 ms | 59.8 |
+| Mirrormere, regional wild population (3 s) | 95 | 130,936 | 16.67 ms | 60.0 |
+| Frostspine, regional wild population (3 s) | 74 | 115,030 | 16.67 ms | 60.0 |
+| Cinder Crag, regional wild population (3 s) | 132 | 140,774 | 16.67 ms | 60.0 |
+| Stormreach, regional wild population (3 s) | 85 | 117,660 | 16.67 ms | 60.0 |
+| Ruinhollow, regional wild population (3 s) | 110 | 135,320 | 16.67 ms | 60.0 |
+
+What keeps it inside the budget:
+
+- Every creature model is built from shared unit primitives and then rigid-node merged at build time (`mergeStaticParts` in `src/game/creatureModel.js`): matte opaque parts of a node collapse into one vertex-coloured mesh, glow/translucent parts keep their materials, and only the largest piece casts a shadow. A wild Sparkit now costs about a dozen draw calls including its shadow, down from ~30.
+- Enemy models are distance-culled at 52 m from the camera (nameplates already fade at 48 m), so far-off regional spawns cost simulation time only.
+- Props are instanced with hard population caps (450 trees, 250 rocks, 2,500 grass tufts, 80 crystals/ruins), particles/rings/beams/pillars/projectiles/nameplates are pre-allocated pools.
+
+Known limit: packing six or more wild creatures on top of the player in one camera frame is a deliberate stress case and reaches ~204 draw calls (147,564 triangles, 17.1 ms, 58 fps on the RTX 4060). Triangles stay well under 350k there; draw calls only exceed 160 in that artificial pile-up, not in normal exploration or 3–4 creature fights.
+
+The test environment's software fallback (SwiftShader, used by the smoke test for portability) renders the same frames at ~6 fps (≈160 ms); that figure reflects CPU rasterisation, not the game's GPU cost, so it is not listed as a performance result.

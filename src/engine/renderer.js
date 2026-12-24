@@ -15,7 +15,9 @@ export function createRenderer(canvas) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.info.autoReset = true;
+  // We reset manually once per frame so info.render covers the whole composer chain
+  // (scene + shadow pass + bloom passes), which is what the debug perf hook reports.
+  renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 1200);
@@ -49,6 +51,7 @@ export function createRenderer(canvas) {
   window.addEventListener('resize', resize);
 
   function render(dt) {
+    renderer.info.reset();
     if (composer) composer.render(dt);
     else renderer.render(scene, camera);
   }

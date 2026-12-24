@@ -653,6 +653,13 @@ export function createEnemyManager(ctx) {
     else if (e.moving) { ast = 'run'; move = 1; }
     e.model.animate(e.animT, { state: ast, move });
     e.model.group.position.copy(e.pos);
+    // Distance cull: nameplates already fade out at 48 m, so stop drawing the model a
+    // little beyond that. Keeps a full regional population from blowing the draw-call
+    // budget when the whole valley is in view; far creatures still simulate normally.
+    if (ctx.camera) {
+      const cdx = e.pos.x - ctx.camera.position.x, cdz = e.pos.z - ctx.camera.position.z;
+      e.model.group.visible = cdx * cdx + cdz * cdz < 52 * 52;
+    }
     // While attacking in place face the player smoothly; movement already turned us.
     if (!e.moving && e.state !== 'dash' && e.state !== 'frozen') e.model.group.rotation.y = e.yaw;
     else e.model.group.rotation.y = e.yaw;

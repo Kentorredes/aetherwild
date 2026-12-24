@@ -2,6 +2,7 @@
 // assembled from shared unit primitives. Forward is -Z, origin sits on the ground.
 // Each model exposes animate(t, anim) driving procedural idle/run/attack/cast/hit/faint motion.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SPECIES } from '../data/species.js';
 import { ELEMENTS } from '../data/elements.js';
 
@@ -109,6 +110,7 @@ function buildBeast(c, f) {
   const tail = group(body, [0, 0.12, 0.52]);
   node(tail, 'sphere', c.primary, [0, 0.06, 0.14], [0.2, 0.2, 0.24]);
   const flame = node(tail, 'cone', c.accent, [0, 0.12, 0.26], [0.2, 0.5, 0.2], [-0.55, 0, 0], { glow: true });
+  flame.userData.dynamic = true;
   node(tail, 'cone', c.accent, [0.12, 0.1, 0.36], [0.1, 0.3, 0.1], [-0.8, 0, -0.4], { glow: true });
   node(tail, 'cone', c.accent, [-0.12, 0.1, 0.36], [0.1, 0.3, 0.1], [-0.8, 0, 0.4], { glow: true });
 
@@ -154,6 +156,7 @@ function buildSprite(c, f) {
   const crown = node(float, 'cone', c.accent, [0, 0.52, 0], [0.11, 0.3, 0.11], null, { glow: true });
   const ring = node(float, 'ring', mat(c.accent, { glow: true }), [0, -0.1, 0], [0.72, 0.72, 0.72], [1.15, 0, 0], { castShadow: false });
   const ring2 = node(float, 'ring', mat(c.secondary, { glow: true }), [0, 0.1, 0], [0.58, 0.58, 0.58], [1.15, 0, 0.4], { castShadow: false });
+  crown.userData.dynamic = true; ring.userData.dynamic = true; ring2.userData.dynamic = true;
 
   return {
     root,
@@ -368,6 +371,7 @@ function buildGolem(c, f) {
     const arm = group(torso, [0.68 * s, 0.2, 0]);
     node(arm, 'box', c.secondary, [0.04 * s, -0.28, 0], [0.22, 0.46, 0.26]);
     const fist = node(arm, 'dodeca', c.primary, [0.06 * s, -0.78, -0.06], [0.3, 0.3, 0.3]);
+    fist.userData.dynamic = true;
     if (f.has('runeInlays')) node(arm, 'octa', c.accent, [0.06 * s, -0.78, -0.32], [0.08, 0.1, 0.06], null, { glow: true });
     arms.push({ arm, fist, side: s });
   }
@@ -423,6 +427,7 @@ function buildMoth(c, f) {
   const tail = group(float, [0, -0.1, 0.42]);
   node(tail, 'cone', c.primary, [0, 0, 0], [0.13, 0.42, 0.12], [2.2, 0, 0]);
   const tailGlow = node(tail, 'sphere', c.accent, [0, 0.18, 0.36], 0.1, null, { glow: true });
+  tailGlow.userData.dynamic = true;
 
   return {
     root,
@@ -501,6 +506,64 @@ function buildColossus(c, f) {
 
 const BUILDERS = { beast: buildBeast, sprite: buildSprite, fox: buildFox, jack: buildJack, puffin: buildPuffin, golem: buildGolem, moth: buildMoth, colossus: buildColossus };
 
+// Shared vertex-coloured material used to collapse all matte opaque parts of a rigid node
+// (body + muzzle + hooves + claws + eye highlights...) into one draw call, no matter how
+// many colours they use. Glossy eyes (roughness 0.15) keep their own material so they stay
+// shiny; glow, double-sided and translucent parts keep their real materials.
+const LIT_MAT = new THREE.MeshStandardMaterial({
+  vertexColors: true, color: 0xffffff, roughness: 0.62, metalness: 0.03, flatShading: true,
+});
+function isLitMat(m) {
+  return m && m.isMeshStandardMaterial && m.emissiveIntensity === 0 && !m.transparent
+    && m.side === THREE.FrontSide && m.roughness >= 0.3;
+}
+
+// Collapses sibling meshes that never move on their own into as few meshes as possible per
+// rigid node. A creature's ~20 parts drop to ~10-13 draw calls, which keeps a full regional
+// population on screen under the 160-draw-call budget. Animated meshes are flagged
+// userData.dynamic and skipped.
+function mergeStaticParts(root) {
+  const parents = [];
+  root.traverse((o) => { if (!o.isMesh) parents.push(o); });
+  for (const parent of parents) {
+    const buckets = new Map();
+    for (const ch of parent.children) {
+      if (!ch.isMesh || ch.userData.dynamic) continue;
+      const lit = isLitMat(ch.material);
+      const key = lit ? 'lit' : ch.material;
+      const b = buckets.get(key);
+      if (b) b.list.push(ch); else buckets.set(key, { lit, material: ch.material, list: [ch] });
+    }
+    for (const { lit, material, list } of buckets.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map((m) => {
+        m.updateMatrix();
+        const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        g.applyMatrix4(m.matrix);
+        if (lit) {
+          // Bake each part's base colour into vertex colours (linear working space).
+          const c = m.material.color;
+          const n = g.attributes.position.count;
+          const arr = new Float32Array(n * 3);
+          for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+          g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+        } else {
+          g.deleteAttribute('color');
+        }
+        return g;
+      });
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, lit ? LIT_MAT : material);
+      mesh.castShadow = list.some((m) => m.castShadow);
+      mesh.receiveShadow = false;
+      for (const m of list) parent.remove(m);
+      parent.add(mesh);
+    }
+  }
+}
+
 /** Builds a creature model for a species id. Returns { group, height, animate, speciesId, element, elite }. */
 export function buildCreatureModel(speciesId) {
   const sp = SPECIES[speciesId];
@@ -509,6 +572,20 @@ export function buildCreatureModel(speciesId) {
   const f = new Set(sp.model.features || []);
   const builder = BUILDERS[sp.model.archetype] || buildBeast;
   const built = builder(c, f);
+  mergeStaticParts(built.root);
+  // Shadow budget: only the largest body piece casts a shadow. The rest of the ~20 parts
+  // still render normally, they just skip the shadow-map pass (keeps draw calls low with
+  // several creatures on screen).
+  {
+    let best = null, bestR = -1;
+    built.root.traverse((o) => {
+      if (!o.isMesh || !o.castShadow) return;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      const r = (o.geometry.boundingSphere?.radius || 0.5) * Math.max(Math.abs(o.scale.x), Math.abs(o.scale.y), Math.abs(o.scale.z));
+      if (r > bestR) { bestR = r; best = o; }
+    });
+    built.root.traverse((o) => { if (o.isMesh) o.castShadow = o === best; });
+  }
   const group = new THREE.Group();
   group.name = `creature:${speciesId}`;
   group.add(built.root);
