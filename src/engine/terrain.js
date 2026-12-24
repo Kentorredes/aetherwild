@@ -64,9 +64,9 @@ export function heightAt(x, z) {
   }
   // Border mountains wall the playable disc.
   const bd = Math.hypot(x, z);
-  if (bd > 150) {
-    const b = smoothstep(152, 188, bd);
-    h += b * (30 + 9 * fbm2(x * 0.05, z * 0.05, 404, 2));
+  if (bd > 154) {
+    const b = smoothstep(155, 170, bd);
+    h += b * (40 + 9 * fbm2(x * 0.07, z * 0.07, 404, 2));
   }
   return h;
 }
