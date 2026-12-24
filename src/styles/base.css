@@ -1,5 +1,109 @@
+/* Aetherwild — foundation: bundled fonts, design tokens, reset. */
+@font-face { font-family: 'Cinzel'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/cinzel-500.ttf') format('truetype'); }
+@font-face { font-family: 'Cinzel'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/cinzel-600.ttf') format('truetype'); }
+@font-face { font-family: 'Cinzel'; font-style: normal; font-weight: 700; font-display: swap; src: url('/fonts/cinzel-700.ttf') format('truetype'); }
+@font-face { font-family: 'Outfit'; font-style: normal; font-weight: 300; font-display: swap; src: url('/fonts/outfit-300.ttf') format('truetype'); }
+@font-face { font-family: 'Outfit'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/outfit-400.ttf') format('truetype'); }
+@font-face { font-family: 'Outfit'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/outfit-500.ttf') format('truetype'); }
+@font-face { font-family: 'Outfit'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/outfit-600.ttf') format('truetype'); }
+
+:root {
+  --font-display: 'Cinzel', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  --font-body: 'Outfit', 'Segoe UI', system-ui, -apple-system, sans-serif;
+
+  --ink: #f5f2e8;
+  --ink-soft: rgba(240, 236, 224, 0.78);
+  --ink-dim: rgba(226, 224, 214, 0.6);
+  --ink-faint: rgba(220, 220, 214, 0.4);
+
+  --gold: #d8b46c;
+  --gold-bright: #ffe3a6;
+  --gold-deep: #a37c3c;
+  --gold-line: rgba(216, 180, 108, 0.42);
+  --gold-line-soft: rgba(216, 180, 108, 0.22);
+
+  --navy: 10, 16, 28;
+  --glass: rgba(10, 16, 28, 0.64);
+  --glass-strong: rgba(10, 16, 28, 0.82);
+  --glass-soft: rgba(14, 22, 38, 0.42);
+  --glass-edge: rgba(186, 205, 235, 0.14);
+  --shadow-deep: 0 22px 60px rgba(2, 6, 16, 0.55);
+  --shadow-soft: 0 8px 24px rgba(2, 6, 16, 0.35);
+
+  --danger: #ff6a6a;
+  --good: #8ff0a8;
+
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-lg: 20px;
+
+  --el-ember: #ff6b35;
+  --el-tide: #3fa9f5;
+  --el-frost: #8fe3ff;
+  --el-volt: #b57bff;
+  --el-gale: #5fe0c0;
+  --el-stone: #f0b545;
+}
+
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #060a12; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #060a12; color: var(--ink); font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
 #app { position: fixed; inset: 0; }
 #game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
-#ui { position: absolute; inset: 0; pointer-events: none; }
+#ui { position: absolute; inset: 0; pointer-events: none; overflow: hidden; user-select: none; }
+#ui button { font-family: inherit; color: inherit; }
+#ui .interactive, #ui button, #ui [data-clickable] { pointer-events: auto; }
+
+button { cursor: pointer; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 2px; }
+
+.icon { display: inline-block; vertical-align: middle; flex: none; }
+
+/* Shared glass panel + button + keycap atoms */
+.glass {
+  background: linear-gradient(180deg, rgba(22, 32, 52, 0.72), rgba(8, 13, 24, 0.74));
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid var(--gold-line-soft);
+  box-shadow: var(--shadow-deep), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.keycap {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 26px; height: 26px; padding: 0 7px;
+  font-family: var(--font-body); font-weight: 600; font-size: 12px; letter-spacing: 0.04em;
+  color: var(--ink); background: rgba(8, 13, 24, 0.78);
+  border: 1px solid var(--gold-line); border-bottom-width: 2px; border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  line-height: 1;
+}
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  padding: 11px 24px; border-radius: 999px;
+  font-family: var(--font-body); font-weight: 500; font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink); background: rgba(16, 24, 40, 0.6);
+  border: 1px solid var(--gold-line);
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
+}
+.btn:hover { background: rgba(32, 44, 68, 0.78); border-color: var(--gold-bright); box-shadow: 0 0 0 1px rgba(255, 227, 166, 0.18), 0 10px 28px rgba(0, 0, 0, 0.35); transform: translateY(-1px); }
+.btn:active { transform: translateY(0); }
+.btn:disabled, .btn[disabled] { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.5); transform: none; box-shadow: none; }
+.btn-gold {
+  color: #23180a; font-weight: 600;
+  background: linear-gradient(180deg, #ffe7b3 0%, #e3ba6b 48%, #c08f42 100%);
+  border-color: rgba(255, 240, 200, 0.85);
+  box-shadow: 0 8px 26px rgba(216, 180, 108, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.btn-gold:hover { background: linear-gradient(180deg, #fff0c9 0%, #edc77a 48%, #cc9a4b 100%); color: #1b1206; box-shadow: 0 10px 34px rgba(232, 196, 120, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+.btn-sm { padding: 7px 14px; font-size: 12px; letter-spacing: 0.06em; }
+.btn-quiet { border-color: var(--glass-edge); background: rgba(14, 22, 38, 0.5); color: var(--ink-soft); }
+
+.gold-title { font-family: var(--font-display); font-weight: 600; letter-spacing: 0.14em; color: var(--gold-bright); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(216, 180, 108, 0.32); border-radius: 99px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
