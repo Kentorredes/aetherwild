@@ -26,6 +26,7 @@ import { ENERGY } from './game/combatRules.js';
 import { createWorldLabels } from './ui/worldLabels.js';
 import { createHud } from './ui/hud.js';
 import { createScreens } from './ui/screens.js';
+import { createAudio } from './engine/audio.js';
 
 const canvas = document.getElementById('game');
 const view = createRenderer(canvas);
@@ -66,6 +67,7 @@ const ctx = {
     store.set({ region: regionId });
     sky.setMood(regionId);
     ctx.audio?.setRegion?.(regionId);
+    ctx.audio?.playSfx?.('banner');
     store.emit('regionChanged', { regionId });
   },
   onOpenTravel(beaconId) { onOpenTravel(beaconId); },
@@ -79,6 +81,11 @@ const ctx = {
 
 const input = createInput(canvas);
 ctx.input = input;
+ctx.audio = createAudio();
+// Browsers only allow audio after a gesture: unlock on the very first click or key press.
+const unlockAudio = () => { ctx.audio?.unlock?.(); };
+window.addEventListener('pointerdown', unlockAudio, { capture: true });
+window.addEventListener('keydown', unlockAudio, { capture: true });
 
 ctx.player = createPlayer(ctx);
 ctx.projectiles = createProjectiles(ctx);
@@ -146,6 +153,8 @@ function onPartyWiped() {
 function startJourney(speciesId) {
   const st = store.get();
   if (st.mode !== 'starterSelect') return false;
+  ctx.audio?.unlock?.();
+  ctx.audio?.setRegion?.(st.region);
   const starter = createCreature(speciesId, 1);
   st.party = [starter];
   st.activeIndex = 0;
@@ -402,6 +411,7 @@ function frame(nowMs) {
     if (mode === 'playing') step(dt);
     if (mode === 'title' || mode === 'starterSelect') titleCamera(dt);
   }
+  ctx.audio.update(dt);
   sky.update(dt, ctx.player.pos, realTime);
   water.update(realTime, sky);
   props.update(dt, ctx.player.pos);
@@ -446,7 +456,7 @@ function snapshot() {
 }
 
 const hooks = {
-  ctx, store, input, snapshot,
+  ctx, store, input, audio: ctx.audio, snapshot,
   start(speciesId = 'cindercub') {
     const s = store.get();
     const fresh = createInitialState();
