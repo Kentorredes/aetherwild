@@ -88,7 +88,7 @@ export function createCaptureSystem(ctx) {
       target, t: 0, dur: 0.6, from,
       to: new THREE.Vector3(target.pos.x, target.pos.y + 0.8 + 0.4 * (target.radius || 0.9), target.pos.z),
       arc: 1.6 + Math.min(3.4, Math.hypot(target.pos.x - p.pos.x, target.pos.z - p.pos.z) * 0.16),
-      wobble: 0,
+      wobble: 0.14,
     };
     target.captureTarget = true;
     orbInFlight = true;
@@ -175,6 +175,9 @@ export function createCaptureSystem(ctx) {
     orb.position.y += Math.sin(Math.PI * u) * f.arc;
     orb.rotation.y += dt * 9;
     shell.rotation.z += dt * 5;
+    // Soft wobble ticks while the orb travels, matching the spec's throw + wobble cues.
+    f.wobble -= dt;
+    if (f.wobble <= 0) { f.wobble = 0.16; ctx.audio?.playSfx?.('orbWobble', { volume: 0.35 }); }
     halo.scale.setScalar(1.5 + 0.25 * Math.sin(u * Math.PI * 5));
     trailT -= dt;
     if (trailT <= 0) {

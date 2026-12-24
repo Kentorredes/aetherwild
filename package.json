@@ -1,25 +1,25 @@
-﻿{
-    "name":  "aetherwild",
-    "private":  true,
-    "version":  "1.0.0",
-    "type":  "module",
-    "description":  "Aetherwild â€” an original open-world creature-collecting action game in the browser.",
-    "scripts":  {
-                    "dev":  "vite",
-                    "build":  "vite build",
-                    "preview":  "vite preview --port 4173 --strictPort",
-                    "test":  "vitest run",
-                    "smoke":  "node tests/smoke.mjs"
-                },
-    "dependencies":  {
-                         "three":  "0.187.0"
-                     },
-    "devDependencies":  {
-                            "playwright":  "1.65.2",
-                            "vite":  "8.4.1",
-                            "vitest":  "5.1.2"
-                        },
-    "overrides":  {
-                      "tinyexec":  "1.4.0"
-                  }
+{
+  "name": "aetherwild",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Aetherwild - an original open-world creature-collecting action game in the browser.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "vitest run",
+    "smoke": "node tests/smoke.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "tinyexec": "1.4.0"
+  }
 }

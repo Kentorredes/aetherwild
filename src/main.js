@@ -454,6 +454,37 @@ else {
 }
 requestAnimationFrame(frame);
 
+// WebGL context loss (spec 8.5): show a reload message instead of a frozen canvas.
+{
+  const canvasEl = view.renderer.domElement;
+  let lostEl = null;
+  canvasEl.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    if (lostEl) return;
+    if (store.get().mode === 'playing') goMode('pause');
+    lostEl = document.createElement('div');
+    lostEl.className = 'context-lost';
+    lostEl.setAttribute('role', 'alert');
+    lostEl.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:rgba(8,10,16,0.92);color:#f3ead8;font-family:Outfit,system-ui,sans-serif';
+    const title = document.createElement('strong');
+    title.textContent = 'Graphics context lost';
+    title.style.cssText = 'font-size:22px;letter-spacing:0.04em';
+    const note = document.createElement('span');
+    note.textContent = 'The world paused. Reload the page to keep playing.';
+    note.style.cssText = 'opacity:0.8;max-width:36ch';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Reload';
+    btn.style.cssText = 'margin-top:6px;padding:10px 22px;border-radius:999px;border:1px solid rgba(255,227,166,0.6);background:#ffd27a;color:#1c1a17;font:inherit;font-weight:600;cursor:pointer';
+    btn.addEventListener('click', () => location.reload());
+    lostEl.append(title, note, btn);
+    document.body.appendChild(lostEl);
+  });
+  canvasEl.addEventListener('webglcontextrestored', () => {
+    if (lostEl) { lostEl.remove(); lostEl = null; }
+  });
+}
+
 // =====================================================================
 // Debug hook (expanded by the smoke test)
 // =====================================================================

@@ -47,7 +47,7 @@ Open the dev or preview URL in a desktop browser, click **Begin Journey**, pick 
   - Gale + any → **Spread** (1.2×, swirls the aura outward)
   - Stone + any → **Crystal** (1.3×, grants a shield)
   - Stone + Gale is inert (no reaction). Persistent damage zones never apply auras or trigger reactions.
-- **Capture.** Weaken a creature to ≤35% HP (elites ≤20%), then press `F` to throw an orb. The chance rises as HP falls, up to 95%. A failed throw enrages the target (+10% HP, +15% attack for 8 s). You may carry three companions in the field; further captures wait in the Stable.
+- **Capture.** Weaken a creature to ≤35% HP (elites ≤20%), then press `F` to throw an orb. The chance rises as HP falls, up to 90% at the weakest point (70% for elites). A failed throw enrages the target (+10% HP, +15% attack for 8 s). You may carry three companions in the field; further captures wait in the Stable.
 - **Grow.** Open shard chests and awaken Beacons for Aether Shards, then spend them in the Party menu to level companions (cost `2 × level`, up to level 10). Awakened Beacons heal the party, set your respawn point and unlock fast travel.
 - **Survive.** If the whole party faints you revive at the last Beacon. Lose pointer lock while playing and the game pauses.
 
@@ -92,10 +92,11 @@ public/favicon.svg
 src/
   main.js                boot, context, frame loop, modes, debug hooks
   styles/                base tokens, HUD, screens
-  data/                  elements (+reaction table), species, regions
+  data/                  elements, species, regions
   engine/                renderer, terrain, water, sky, props, particles, input, audio, math
-  game/                  state, creature, player, traversal, playerCombat, skills, combat,
-                         enemy, projectiles, capture (+captureSystem), worldObjects, creatureModel
+  game/                  state, creature, player, traversal, playerCombat, skills, reactions
+                         (reaction table), combat, enemy, projectiles, capture (+captureSystem),
+                         worldObjects, creatureModel
   ui/                    hud, screens, worldLabels, minimap, icons, dom
 docs/
   superpowers/specs/     design spec

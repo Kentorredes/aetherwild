@@ -152,4 +152,5 @@ export const ENCOUNTERS = {
   ],
 };
 
-export const ELITE_STATS = { hpBase: 620, hpPerLevel: 30, atk: 24 };
+// Elites span levels 8-10: 760 HP at L8 up to 800 HP at L10 (spec: 600-800).
+export const ELITE_STATS = { hpBase: 620, hpPerLevel: 20, atk: 24 };

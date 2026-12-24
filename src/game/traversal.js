@@ -12,7 +12,8 @@ export const STAMINA = {
   regenDelay: 0.8,
 };
 
-export const DODGE = { tapMax: 0.25, duration: 0.35, speed: 14, iframes: 0.25, cost: 25 };
+// 18.4 m/s with the 1.0 -> 0.55 falloff over 0.35 s covers ~5 m (spec).
+export const DODGE = { tapMax: 0.25, duration: 0.35, speed: 18.4, iframes: 0.25, cost: 25 };
 
 export const SLOPE_CLIMB = 0.66;
 export const SWIM_DEPTH = 1.2;

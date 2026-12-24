@@ -28,7 +28,11 @@ describe('traversal rules', () => {
 describe('stamina', () => {
   test('constants match spec', () => {
     expect(STAMINA).toMatchObject({ max: 100, sprint: 15, glide: 12, climb: 10, swim: 8, dodge: 25, regen: 25, regenDelay: 0.8 });
-    expect(DODGE).toMatchObject({ tapMax: 0.25, duration: 0.35, iframes: 0.25, cost: 25, speed: 14 });
+    expect(DODGE).toMatchObject({ tapMax: 0.25, duration: 0.35, iframes: 0.25, cost: 25 });
+    // 0.35 s dash with a 1.0 -> 0.55 speed falloff averages 0.775: ~5 m per spec.
+    const dashDistance = DODGE.speed * DODGE.duration * 0.775;
+    expect(dashDistance).toBeGreaterThan(4.5);
+    expect(dashDistance).toBeLessThan(5.5);
   });
 
   test('drains linearly, waits 0.8 s after use, then regenerates 25/s up to 100', () => {

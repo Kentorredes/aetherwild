@@ -369,7 +369,8 @@ export function createPlayer(ctx) {
 
         if (grounded) {
           if (player._spaceBuf > 0) {
-            player.vel.y = 7.2;
+            player.vel.y = 8.9; // v^2 / (2 * 22) = 1.8 m jump height (spec)
+
             grounded = false; state = 'air'; player._spaceBuf = 0; player._coyote = 0;
             ctx.audio?.playSfx('jump');
           }
@@ -377,7 +378,7 @@ export function createPlayer(ctx) {
           if (state !== 'air') state = 'air';
           player._coyote = Math.max(0, player._coyote - dt);
           if (player._spaceBuf > 0 && player._coyote > 0 && player.vel.y <= 0.1) {
-            player.vel.y = 7.2; player._spaceBuf = 0; player._coyote = 0;
+            player.vel.y = 8.9; player._spaceBuf = 0; player._coyote = 0;
             ctx.audio?.playSfx('jump');
           } else {
             player.vel.y -= 22 * dt;
