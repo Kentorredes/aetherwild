@@ -467,6 +467,7 @@ export function createWorldObjects(ctx) {
     for (const c of chests) {
       const want = s.chests[c.id] ? true : false;
       if (want && !c.opened) { c.opened = true; c.openT = 1; c.shakeT = 0; chestsDirty = true; }
+      else if (!want && c.opened) { c.opened = false; c.openT = 0; c.shakeT = 0; chestsDirty = true; }
       if (c.opened && c.openT < 1) { c.openT = Math.min(1, c.openT + dt * 2.8); lidsAnimating = true; }
       if (c.shakeT > 0) { c.shakeT = Math.max(0, c.shakeT - dt); lidsAnimating = true; }
       if (c.opened && c.openT >= 1 && c.shakeT <= 0) {
