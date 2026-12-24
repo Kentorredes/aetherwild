@@ -33,7 +33,7 @@ export function createEnemyManager(ctx) {
     const z = opts.z ?? 0;
     const maxHp = elite
       ? Math.round(ELITE_STATS.hpBase + ELITE_STATS.hpPerLevel * (level - 1))
-      : Math.round(sp.stats.hp * 1.1 ** (level - 1));
+      : Math.round(sp.stats.hp * 1.1 ** level);
     const atk = elite
       ? Math.round(ELITE_STATS.atk + (level - 8) * 1.2)
       : Math.round(sp.stats.atk * 0.8 * 1.06 ** (level - 1));

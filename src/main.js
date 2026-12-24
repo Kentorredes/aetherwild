@@ -8,7 +8,7 @@ import { createWater } from './engine/water.js';
 import { createProps } from './engine/props.js';
 import { createParticles } from './engine/particles.js';
 import { buildTerrainMesh, heightAt } from './engine/terrain.js';
-import { REGION_BY_ID, PLAY_RADIUS, SPAWN } from './data/regions.js';
+import { REGION_BY_ID, PLAY_RADIUS, SPAWN, LAKE } from './data/regions.js';
 import { SPECIES_IDS, SPECIES } from './data/species.js';
 import { ELEMENTS, elementColor } from './data/elements.js';
 import { createInput } from './engine/input.js';
@@ -448,7 +448,11 @@ function snapshot() {
     stable: st.stable.map((c) => ({ speciesId: c.speciesId, level: c.level })),
     shards: st.shards, activeIndex: st.activeIndex, beacons: { ...st.beacons },
     player: { x: p.pos.x, y: p.pos.y, z: p.pos.z, state: p.state, stamina: p.stamina, grounded: p.state === 'ground' },
-    enemies: ctx.enemies.list.map((e) => ({ id: e.id, speciesId: e.speciesId, hp: e.hp, maxHp: e.maxHp, state: e.state, aura: e.aura?.element || null, weakened: e.weakened, alive: e.alive })),
+    enemies: ctx.enemies.list.map((e) => ({
+      id: e.id, speciesId: e.speciesId, hp: e.hp, maxHp: e.maxHp, state: e.state, aura: e.aura?.element || null,
+      weakened: e.weakened, alive: e.alive, elite: !!e.elite,
+      frozen: (e.frozenUntil || 0) > ctx.now, fractured: (e.fracturedUntil || 0) > ctx.now,
+    })),
     orbInFlight: ctx.capture.orbInFlight, captureCount: st.stats.captures,
     reactions: st.stats.reactions || 0,
     chests: st.stats.chests || 0,
@@ -457,6 +461,7 @@ function snapshot() {
 
 const hooks = {
   ctx, store, input, audio: ctx.audio, snapshot,
+  LAKE, PLAY_RADIUS, SPAWN,
   start(speciesId = 'cindercub') {
     const s = store.get();
     const fresh = createInitialState();
