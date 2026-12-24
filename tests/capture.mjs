@@ -1,8 +1,8 @@
 ﻿// Visual QA capture helper (dev tool, not part of the test suite).
-// Usage: node tests/capture.mjs [url]      (default http://localhost:5173/)
+// Usage: node tests/capture.mjs [url] [prefix]   (default url http://localhost:5173/, prefix 15)
 // Boots the game in Chromium at 1440x900 and walks the main flows, saving 1440x900
-// screenshots to docs/screenshots/14-*.png. Prefers the real GPU (d3d11) and falls back
-// to SwiftShader WebGL if that is unavailable.
+// screenshots to docs/screenshots/<prefix>-*.png. Prefers the real GPU (d3d11) and falls
+// back to SwiftShader WebGL if that is unavailable.
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = join(ROOT, 'docs', 'screenshots');
 const URL = process.argv[2] || 'http://localhost:5173/';
+const PREFIX = process.argv[3] || '15';
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function launch() {
@@ -31,7 +33,7 @@ const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 const ev = (fn, arg) => page.evaluate(fn, arg);
-const shot = async (name) => { await page.screenshot({ path: join(SHOTS, name) }); console.log('shot', name); };
+const shot = async (name) => { const file = `${PREFIX}-${name}`; await page.screenshot({ path: join(SHOTS, file) }); console.log('shot', file); };
 
 await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
 await page.waitForFunction(() => !!window.__aetherwild, null, { timeout: 30000 });
@@ -44,20 +46,20 @@ const renderer = await ev(() => {
 console.log('renderer:', renderer);
 
 // 1. Title
-await shot('14-title.png');
+await shot('title.png');
 
 // 2. Starter select
 await page.click('[data-action="begin-journey"]');
 await page.waitForSelector('.starter-card', { timeout: 5000 });
 await sleep(800);
-await shot('14-starter.png');
+await shot('starter.png');
 
 // 3. Exploring Heartfield (Cindercub)
 await page.click('[data-action="choose"][data-species="cindercub"]');
 await sleep(1400);
 await ev(() => { const p = window.__aetherwild.ctx.player; p.cameraPitch = 0.16; });
 await sleep(500);
-await shot('14-heartfield.png');
+await shot('heartfield.png');
 
 // 4. Gliding toward Mirrormere
 const glide = await ev(async () => {
@@ -84,7 +86,7 @@ const glide = await ev(async () => {
 });
 console.log('glide state', JSON.stringify(glide));
 await sleep(260);
-await shot('14-glide.png');
+await shot('glide.png');
 await ev(() => { window.__aetherwild.ctx.input.keys.delete('KeyW'); });
 
 // 5. Combat with reactions + damage numbers
@@ -119,7 +121,7 @@ const hits = await ev(({ a, b }) => {
 }, combat);
 console.log('combat hits', JSON.stringify(hits));
 await sleep(200);
-await shot('14-combat.png');
+await shot('combat.png');
 
 // 6. Frostspine vista (wild population spawns on region entry)
 await ev(() => {
@@ -135,7 +137,7 @@ await ev(() => {
 await sleep(4400); // discovery card finishes, wild population settles into view
 await ev(() => { const p = window.__aetherwild.ctx.player; p.cameraYaw = Math.PI + 0.22; p.cameraPitch = 0.02; });
 await sleep(350);
-await shot('14-frostspine.png');
+await shot('frostspine.png');
 
 // 7. Party menu: fill party (3) + stable (1), then level the starter twice
 const menu = await ev(() => {
@@ -165,7 +167,7 @@ await page.click('.pcard:nth-child(1) [data-act="level-up"]');
 await sleep(350);
 await page.click('.pcard:nth-child(1) [data-act="level-up"]');
 await sleep(450);
-await shot('14-party.png');
+await shot('party.png');
 await page.keyboard.press('Tab');
 await sleep(600);
 
@@ -176,7 +178,7 @@ await page.keyboard.press('KeyF');
 await sleep(650);
 await page.keyboard.press('KeyF');
 await sleep(750);
-await shot('14-travel.png');
+await shot('travel.png');
 const travelRows = await ev(() => [...document.querySelectorAll('.travel-row')].map((r) => r.textContent.trim().slice(0, 30)));
 console.log('travel rows', JSON.stringify(travelRows));
 await page.click('.travel-row:has-text("Heartfield") .travel-go');
@@ -185,7 +187,7 @@ await sleep(900);
 // 9. Party wipe -> revive screen
 await ev(() => window.__aetherwild.wipeParty());
 await sleep(750);
-await shot('14-revive.png');
+await shot('revive.png');
 await page.click('[data-action="revive"]');
 await sleep(800);
 

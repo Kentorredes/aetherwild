@@ -37,26 +37,44 @@ float noise(vec2 p) {
 
 void main() {
   vec2 p = vXZ;
-  float n1 = noise(p * 0.075 + vec2(uTime * 0.22, uTime * 0.15));
-  float n2 = noise(p * 0.19 - vec2(uTime * 0.31, uTime * 0.11));
+  vec2 w1 = vec2(uTime * 0.22, uTime * 0.15);
+  vec2 w2 = vec2(uTime * 0.31, uTime * 0.11);
+  float n1 = noise(p * 0.075 + w1);
+  float n2 = noise(p * 0.19 - w2);
   float n = n1 * 0.62 + n2 * 0.38;
   float depthT = clamp(vDepth / 4.2, 0.0, 1.0);
 
-  // View-dependent blend: looking across the water reflects the sky.
-  vec3 V = normalize(cameraPosition - vec3(p.x, 0.0, p.y));
-  float fresnel = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.2);
+  // Perturbed surface normal from the two swell layers: gives reflections and glitter something to bend on.
+  float ex = 0.45;
+  float nx = noise((p + vec2(ex, 0.0)) * 0.075 + w1) - n1;
+  float nz = noise((p + vec2(0.0, ex)) * 0.075 + w1) - n1;
+  float mx = noise((p + vec2(ex, 0.0)) * 0.19 - w2) - n2;
+  float mz = noise((p + vec2(0.0, ex)) * 0.19 - w2) - n2;
+  vec3 N = normalize(vec3(-(nx * 3.2 + mx * 2.6), 1.0, -(nz * 3.2 + mz * 2.6)));
 
+  vec3 V = normalize(cameraPosition - vec3(p.x, 0.0, p.y));
+  vec3 R = reflect(-V, N);
+  vec3 L = normalize(uSunDir);
+
+  // Reflected sky gradient: horizon at grazing angles, zenith when looking down into the lake.
+  vec3 skyRef = mix(uHorizon, uZenith, smoothstep(0.02, 0.72, R.y));
+  float fresnel = pow(1.0 - clamp(dot(V, N), 0.0, 1.0), 2.6);
   vec3 base = mix(uShallow, uDeep, depthT);
-  vec3 skyRef = mix(uHorizon, uZenith, 0.35 + 0.25 * n);
-  vec3 col = mix(base, skyRef, clamp(0.14 + fresnel * 0.5 + n * 0.08, 0.0, 0.8));
+  vec3 col = mix(base, skyRef, clamp(0.10 + fresnel * 0.6 + n * 0.05, 0.0, 0.74));
+
+  // Sun glitter: a broad path under the sun plus sparse sharp glints that twinkle with the noise.
+  float sd = max(dot(R, L), 0.0);
+  float path = pow(sd, 24.0) * 0.6;
+  float glint = smoothstep(0.58, 0.92, noise(p * 0.85 + vec2(uTime * 0.9, -uTime * 0.6))) * pow(sd, 10.0);
+  col += vec3(1.0, 0.94, 0.8) * (path + glint * 1.3);
 
   // Caustic-like sparkles.
   float sp = noise(p * 0.34 + vec2(uTime * 0.5, -uTime * 0.37));
-  float sparkle = smoothstep(0.76, 0.94, sp) * (0.4 + 0.6 * n2);
-  col += vec3(1.0, 0.95, 0.82) * sparkle * 0.55;
+  float sparkle = smoothstep(0.78, 0.95, sp) * (0.4 + 0.6 * n2);
+  col += vec3(1.0, 0.95, 0.82) * sparkle * 0.42;
 
-  // Soft ripples rings.
-  float ripple = smoothstep(0.55, 0.8, sin(p.x * 0.35 + n * 5.0 + uTime * 1.4) * 0.5 + 0.5) * 0.06;
+  // Soft ripple bands.
+  float ripple = smoothstep(0.55, 0.8, sin(p.x * 0.35 + n * 5.0 + uTime * 1.4) * 0.5 + 0.5) * 0.05;
   col += ripple;
 
   // Shore foam: bands that pulse with the waterline.
@@ -110,6 +128,7 @@ export function createWater(scene) {
       const r = sky.uniforms;
       uniforms.uHorizon.value.copy(r.horizonColor.value);
       uniforms.uZenith.value.copy(r.topColor.value);
+      if (r.sunDir) uniforms.uSunDir.value.copy(r.sunDir.value);
     }
   }
 

@@ -513,6 +513,16 @@ const BUILDERS = { beast: buildBeast, sprite: buildSprite, fox: buildFox, jack: 
 const LIT_MAT = new THREE.MeshStandardMaterial({
   vertexColors: true, color: 0xffffff, roughness: 0.62, metalness: 0.03, flatShading: true,
 });
+// Stylised rim light: a soft cool edge highlight (view-space Fresnel) that lifts creatures off
+// foliage, snow and dark rock without adding a light or a draw call.
+LIT_MAT.onBeforeCompile = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  {
+    float awRim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.6);
+    totalEmissiveRadiance += vec3(0.40, 0.48, 0.60) * awRim * 0.55;
+  }`);
+};
+LIT_MAT.customProgramCacheKey = () => 'aw-lit-rim-v1';
 function isLitMat(m) {
   return m && m.isMeshStandardMaterial && m.emissiveIntensity === 0 && !m.transparent
     && m.side === THREE.FrontSide && m.roughness >= 0.3;

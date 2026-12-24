@@ -424,7 +424,7 @@ function frame(nowMs) {
   ctx.audio.update(dt);
   sky.update(dt, ctx.player.pos, realTime);
   water.update(realTime, sky);
-  props.update(dt, ctx.player.pos);
+  props.update(dt, ctx.player.pos, realTime);
   fx.update(dt, camera);
   view.render(dt);
   const info = view.renderer.info.render;

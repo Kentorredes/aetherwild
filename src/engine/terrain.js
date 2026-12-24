@@ -2,6 +2,7 @@
 // region lookup, slope, lake depth, play-area clamp and the Three.js mesh builder.
 import { clamp, lerp, smoothstep, fbm2, mulberry32 } from './math.js';
 import { REGIONS, REGION_BY_ID, LAKE, WATER_LEVEL, PLAY_RADIUS, WORLD_SIZE, HALF } from '../data/regions.js';
+import { injectSurfaceDetail } from './detail.js';
 
 export function regionAt(x, z) {
   let best = REGIONS[0].id;
@@ -116,10 +117,24 @@ export function nearestDrySpot(x, z, minHeight = 0.6, maxRadius = 40) {
   return { x, z };
 }
 
+// Worn trail from the Heartfield beacon toward Mirrormere's east shore.
+const TRAIL = [[0, 20], [-3, 32], [-13, 45], [-28, 54], [-40, 58]];
+export function trailDistance(x, z) {
+  let best = Infinity;
+  for (let i = 0; i < TRAIL.length - 1; i++) {
+    const ax = TRAIL[i][0], az = TRAIL[i][1], bx = TRAIL[i + 1][0], bz = TRAIL[i + 1][1];
+    const dx = bx - ax, dz = bz - az;
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+    const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
 /** Builds the vertex-colored terrain mesh. `THREE` is passed in so the pure
  *  functions above stay importable in Node tests. */
 export function buildTerrainMesh(THREE) {
-  const segs = 160;
+  const segs = 192;
   const n = segs + 1;
   const positions = new Float32Array(n * n * 3);
   const colors = new Float32Array(n * n * 3);
@@ -129,9 +144,9 @@ export function buildTerrainMesh(THREE) {
   const col = [0, 0, 0];
   const grass = [0, 0, 0];
   const rock = [0, 0, 0];
-  const sand = [0, 0, 0];
   const lakebed = [0.16, 0.32, 0.38];
   const deep = [0.06, 0.16, 0.24];
+  const dirt = [0.6, 0.5, 0.34];
 
   let p = 0;
   for (let iz = 0; iz < n; iz++) {
@@ -146,7 +161,9 @@ export function buildTerrainMesh(THREE) {
       const reg = REGION_BY_ID[regionAt(x, z)];
       const pal = reg.palette;
       const slope = slopeAt(x, z);
-      const variation = 0.88 + 0.24 * (fbm2(x * 0.09, z * 0.09, 777, 2) * 0.5 + 0.5);
+      // Broad tonal drift + a finer mottle so grass never reads as one flat green.
+      const variation = 0.88 + 0.24 * (fbm2(x * 0.09, z * 0.09, 777, 2) * 0.5 + 0.5)
+        + 0.085 * fbm2(x * 0.42, z * 0.42, 781, 2);
 
       grass[0] = pal.grass[0] * variation;
       grass[1] = pal.grass[1] * variation;
@@ -165,11 +182,32 @@ export function buildTerrainMesh(THREE) {
         col[0] = lerp(lakebed[0], pal.sand[0], t);
         col[1] = lerp(lakebed[1], pal.sand[1], t);
         col[2] = lerp(lakebed[2], pal.sand[2], t);
+        // Wet shoreline: darker, richer sand right at the waterline.
+        const wet = 1 - smoothstep(0.02, 0.36, h);
+        const wk = 1 - 0.3 * wet;
+        col[0] *= wk; col[1] *= wk; col[2] *= wk;
       } else {
         const rt = smoothstep(0.16 + 0.02 * variation, 0.4 + 0.02 * variation, slope + (h - 8) * 0.004);
         col[0] = lerp(grass[0], rock[0], rt);
         col[1] = lerp(grass[1], rock[1], rt);
         col[2] = lerp(grass[2], rock[2], rt);
+        // Pale snow / dust caps on the high ridges and border mountains.
+        const high = smoothstep(13, 23, h) * 0.5;
+        if (high > 0.001) {
+          col[0] = lerp(col[0], Math.min(1, rock[0] * 1.5 + 0.08), high);
+          col[1] = lerp(col[1], Math.min(1, rock[1] * 1.5 + 0.08), high);
+          col[2] = lerp(col[2], Math.min(1, rock[2] * 1.5 + 0.08), high);
+        }
+        // Trail: packed earth with a noisy, soft edge.
+        if (x > -50 && x < 10 && z > 12 && z < 66) {
+          const pd = trailDistance(x, z) + 0.55 * fbm2(x * 0.25, z * 0.25, 909, 2);
+          const pm = smoothstep(2.4, 0.9, pd) * 0.66;
+          if (pm > 0.001) {
+            col[0] = lerp(col[0], dirt[0] * variation, pm);
+            col[1] = lerp(col[1], dirt[1] * variation, pm);
+            col[2] = lerp(col[2], dirt[2] * variation, pm);
+          }
+        }
       }
       colors[p] = col[0];
       colors[p + 1] = col[1];
@@ -197,6 +235,7 @@ export function buildTerrainMesh(THREE) {
   geo.computeBoundingSphere();
 
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.0 });
+  injectSurfaceDetail(mat, 'terrain');
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.name = 'terrain';

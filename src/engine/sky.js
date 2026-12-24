@@ -30,23 +30,40 @@ void main() {
 
 function makeCloudTexture() {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
+  c.width = 512;
+  c.height = 256;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 256, 128);
+  g.clearRect(0, 0, 512, 256);
   const rnd = (() => { let s = 1337; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
-  for (let i = 0; i < 26; i++) {
-    const x = 40 + rnd() * 176;
-    const y = 52 + rnd() * 40;
-    const r = 18 + rnd() * 30;
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, 'rgba(255,255,255,0.55)');
-    grad.addColorStop(0.55, 'rgba(255,255,255,0.22)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
-    g.fill();
+  // Cumulus clusters: a wide flat base of soft puffs, billowing tops, and a warm-lit underside.
+  const clusters = 7;
+  for (let k = 0; k < clusters; k++) {
+    const cx = 60 + rnd() * 392;
+    const cy = 128 + (rnd() - 0.5) * 44;
+    const cw = 46 + rnd() * 58;
+    const puffs = 12 + Math.floor(rnd() * 8);
+    for (let i = 0; i < puffs; i++) {
+      const u = (i / (puffs - 1)) * 2 - 1;
+      const x = cx + u * cw + (rnd() - 0.5) * 18;
+      const dome = Math.max(0, 1 - u * u);
+      const y = cy - dome * (14 + rnd() * 26) + (rnd() - 0.5) * 12;
+      const r = 14 + dome * 22 + rnd() * 16;
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, 'rgba(255,255,255,0.42)');
+      grad.addColorStop(0.5, 'rgba(250,252,255,0.2)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    // Flattened base so the cluster reads as resting on a cloud deck.
+    const base = g.createLinearGradient(0, cy - 6, 0, cy + 30);
+    base.addColorStop(0, 'rgba(255,255,255,0)');
+    base.addColorStop(0.45, 'rgba(214,226,242,0.16)');
+    base.addColorStop(1, 'rgba(214,226,242,0)');
+    g.fillStyle = base;
+    g.fillRect(cx - cw - 30, cy - 6, cw * 2 + 60, 36);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -94,25 +111,44 @@ export function createSky(scene, renderer) {
 
   scene.fog = new THREE.Fog(0xbcd9ea, 80, 420);
 
-  // Drifting cloud planes.
+  // Drifting cloud deck: all 11 sheets share one instanced draw call.
   const cloudTex = makeCloudTexture();
   const cloudMat = new THREE.MeshBasicMaterial({
     map: cloudTex, transparent: true, opacity: 0.8, depthWrite: false, fog: false, toneMapped: false,
   });
-  const cloudGeo = new THREE.PlaneGeometry(120, 60);
+  const cloudGeo = new THREE.PlaneGeometry(130, 65);
   const clouds = [];
   let seed = 91;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 11; i++) {
-    const m = new THREE.Mesh(cloudGeo, cloudMat);
-    m.rotation.x = -Math.PI / 2;
-    m.rotation.z = rnd() * Math.PI * 2;
-    m.position.set((rnd() - 0.5) * 700, 95 + rnd() * 55, (rnd() - 0.5) * 700);
-    m.scale.setScalar(0.8 + rnd() * 1.1);
-    m.renderOrder = -5;
-    scene.add(m);
-    clouds.push(m);
+  for (let i = 0; i < 12; i++) {
+    clouds.push({
+      x: (rnd() - 0.5) * 700, y: 95 + rnd() * 55, z: (rnd() - 0.5) * 700,
+      s: 0.8 + rnd() * 1.1, rz: rnd() * Math.PI * 2,
+    });
   }
+  const cloudMesh = new THREE.InstancedMesh(cloudGeo, cloudMat, clouds.length);
+  cloudMesh.frustumCulled = false;
+  cloudMesh.renderOrder = -5;
+  cloudMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(cloudMesh);
+  const cloudM = new THREE.Matrix4();
+  const cloudQ = new THREE.Quaternion();
+  const cloudE = new THREE.Euler();
+  const cloudP = new THREE.Vector3();
+  const cloudS = new THREE.Vector3();
+  function writeClouds() {
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      cloudE.set(-Math.PI / 2, 0, c.rz);
+      cloudQ.setFromEuler(cloudE);
+      cloudP.set(c.x, c.y, c.z);
+      cloudS.set(c.s, c.s, c.s);
+      cloudM.compose(cloudP, cloudQ, cloudS);
+      cloudMesh.setMatrixAt(i, cloudM);
+    }
+    cloudMesh.instanceMatrix.needsUpdate = true;
+  }
+  writeClouds();
 
   const target = {
     top: new THREE.Color(), horizon: new THREE.Color(), fog: new THREE.Color(),
@@ -173,9 +209,10 @@ export function createSky(scene, renderer) {
     sun.position.set(playerPos.x + sunDir.x * 70, playerPos.y + sunDir.y * 70, playerPos.z + sunDir.z * 70);
     sun.target.updateMatrixWorld();
     for (const c of clouds) {
-      c.position.x += dt * 1.6;
-      if (c.position.x > 380) c.position.x = -380;
+      c.x += dt * 1.6;
+      if (c.x > 380) c.x = -380;
     }
+    writeClouds();
   }
 
   return { update, setMood, sun, hemi, sunDir, dome, clouds, uniforms: skyUniforms };
