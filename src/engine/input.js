@@ -1,6 +1,8 @@
 // Keyboard + mouse + pointer-lock input. Uses KeyboardEvent.code throughout.
-export function createInput(canvas, doc = document) {
+export function createInput(canvas, doc = document, win = window) {
   const keysDown = new Set();
+  const virtualKeys = new Set();
+  const axis = { x: 0, y: 0 };
   const pressed = new Set();
   const clicked = new Set();
   const mouse = { dx: 0, dy: 0, wheel: 0, x: 0, y: 0, buttons: 0 };
@@ -61,13 +63,13 @@ export function createInput(canvas, doc = document) {
     lockRequested = false;
   }
 
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
+  win.addEventListener('keydown', onKeyDown);
+  win.addEventListener('keyup', onKeyUp);
+  win.addEventListener('blur', onBlur);
   doc.addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('mousedown', onMouseDown);
-  window.addEventListener('mouseup', onMouseUp);
-  window.addEventListener('wheel', onWheel, { passive: true });
+  win.addEventListener('mouseup', onMouseUp);
+  win.addEventListener('wheel', onWheel, { passive: true });
   canvas.addEventListener('contextmenu', onContext);
   doc.addEventListener('pointerlockchange', onPointerLockChange);
   doc.addEventListener('pointerlockerror', onPointerLockError);
@@ -89,11 +91,28 @@ export function createInput(canvas, doc = document) {
     } catch { /* ignore */ }
   }
 
-  return {
+  const api = {
     keys: keysDown,
     mouse,
+    axis,
+    virtualKeys,
+    touchLook: false,
     get locked() { return locked; },
-    isDown: (code) => keysDown.has(code),
+    get lookActive() { return locked || api.touchLook; },
+    isDown: (code) => keysDown.has(code) || virtualKeys.has(code),
+    // Virtual (touch) input: same codes and events the keyboard and mouse would produce.
+    setVirtualKey(code, down) {
+      if (down) {
+        if (!virtualKeys.has(code)) pressed.add(code);
+        virtualKeys.add(code);
+      } else {
+        virtualKeys.delete(code);
+      }
+    },
+    tapVirtual(code) { pressed.add(code); },
+    virtualClick(button = 0) { clicked.add(button); },
+    setAxis(x, y) { axis.x = x; axis.y = y; },
+    addLook(dx, dy) { mouse.dx += dx; mouse.dy += dy; },
     justPressed: (code) => pressed.has(code),
     consumePressed(code) {
       if (!pressed.has(code)) return false;
@@ -120,8 +139,12 @@ export function createInput(canvas, doc = document) {
     },
     clear() {
       keysDown.clear();
+      virtualKeys.clear();
+      axis.x = 0;
+      axis.y = 0;
       pressed.clear();
       clicked.clear();
     },
   };
+  return api;
 }
