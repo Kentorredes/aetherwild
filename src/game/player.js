@@ -234,7 +234,7 @@ export function createPlayer(ctx) {
       ctx.props?.resolveCollisions(player.pos, 0.5);
       const gh = heightAt(player.pos.x, player.pos.z);
       if (player.pos.y <= gh + 0.3) { player.pos.y = gh; player.vel.y = 0; } else { player.pos.y = Math.max(gh, player.pos.y - 9 * dt); }
-      if (now >= player.dodgeUntil) endDodgeGround();
+      if (now >= player.dodgeUntil) { endDodgeGround(); state = player.state; }
       player._checkRegion();
       if (player.stamina <= 0.001) drain = 0;
     }
