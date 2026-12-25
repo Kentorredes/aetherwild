@@ -42,7 +42,7 @@ Traversal is per species: run speed is the active companion's Speed stat and spr
 |---|---|---|---|---|---|---|
 | Sparkit | Lightning hare: snappiest ground control, longest dash, no wings | 11.4 | 1.95 | 8.8 / 2.7 | 5.5 | 3.7 |
 | Mizzlet | Floating sprite: long floaty jump, quick in the air, fastest swimmer | 9.8 | 2.00 | 9.8 / 1.7 | 5.3 | 4.2 |
-| Breezle | Ribbon fox: the best glider, light and quick on its feet | 10.9 | 2.00 | 10.6 / 1.8 | 5.3 | 3.6 |
+| Breezle | Ribbon fox: fast, low-sink glider, light and quick on its feet | 10.9 | 2.00 | 10.6 / 1.8 | 5.3 | 3.6 |
 | Glimmoth | Moth: highest jump and slowest sink, drifts down from anywhere | 10.3 | 2.05 | 10.2 / 1.6 | 5.1 | 3.2 |
 | Chillop | Puffin: paddles well, short hop, average on land | 9.0 | 1.70 | 8.6 / 2.3 | 4.8 | 3.9 |
 | Cindercub | Balanced beast: the baseline every profile is measured against | 10.0 | 1.80 | 9.0 / 2.4 | 5.0 | 3.5 |

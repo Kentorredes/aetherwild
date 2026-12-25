@@ -110,10 +110,11 @@ Per-species table (run speed stays `SPECIES[id].stats.speed`; sprint = run × `s
 
 Rationale in one line each: Sparkit is a lightning hare (snappiest, long dash, no wings → sinks);
 Mizzlet and Glimmoth are floaters (long floaty jumps: Glimmoth has the highest jump and slowest
-sink, Mizzlet glides almost as well and is the best swimmer); Breezle is the best glider (fastest
-forward glide, ribbon fox, lightweight); Chillop paddles well (water bird) but jumps short;
-Glacierne and Cinderox are large and heavy; Voltaroc is a big flyer; Bouldrin and Runewarden are
-stone: slow accel and turning, short heavy hop, poor glide, slow swim/climb, short dodge.
+sink, Mizzlet glides almost as well and is the best swimmer); Breezle is a fast glider (10.6 m/s
+forward with a low 1.8 m/s sink, ribbon fox, lightweight); Chillop paddles well (water bird) but
+jumps short; Glacierne and Cinderox are large and heavy; Voltaroc is a big flyer (fastest glide
+at 10.8 m/s, slow on the ground); Bouldrin and Runewarden are stone: slow accel and turning,
+short heavy hop, poor glide, slow swim/climb, short dodge.
 
 ## What changes
 
