@@ -7,7 +7,8 @@ import { heightAt, waterDepthAt, slopeAt, regionAt, clampToPlayArea } from '../e
 import { buildCreatureModel, disposeCreatureModel } from './creatureModel.js';
 import { isWeakened } from './capture.js';
 import { ELEMENTS } from '../data/elements.js';
-import { mulberry32, clamp, dampAngle, TAU } from '../engine/math.js';
+import { handlingFor, wanderSpeed } from './handling.js';
+import { mulberry32, clamp, damp, dampAngle, angleDelta, TAU } from '../engine/math.js';
 
 const MAX_ENEMIES = 22;
 const _tmp = { x: 0, z: 0 };
@@ -60,6 +61,9 @@ export function createEnemyManager(ctx) {
       nextAttackAt: 0,
       ward: 0, wardUntil: 0, bulwarkUsed: false, nextWardAt: 0,
       knock: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      handling: handlingFor(speciesId),
+      _prevYaw: undefined,
       hitUntil: 0, _quickAttackAt: 0, plan: null, respawnAt: 0,
       moveSpeed: (elite ? 4.4 : sp.stats.speed * 0.72),
       region, wild: !!opts.wild, eliteRing: null,
@@ -141,6 +145,7 @@ export function createEnemyManager(ctx) {
     e.aura = null;
     e.captureTarget = false;
     e.weakened = false;
+    zeroMotion(e);
     cancelPlan(e);
     e.state = 'faint';
     e.stateUntil = Infinity;
@@ -165,6 +170,7 @@ export function createEnemyManager(ctx) {
     e.state = 'idle'; e.stateUntil = 0; e.alert = false; e.alerted = false; e.plan = null;
     e.nextAttackAt = (ctx.now || 0) + 1;
     e.knock.set(0, 0, 0);
+    zeroMotion(e);
     e.respawnAt = 0;
     e.animT = 0;
     e.model.group.rotation.set(0, e.yaw, 0);
@@ -179,6 +185,7 @@ export function createEnemyManager(ctx) {
     e.ward = 0;
     e.state = 'idle'; e.stateUntil = 0; e.alert = false; e.alerted = false;
     e.weakened = false; e.captureTarget = false;
+    zeroMotion(e);
     e.nextAttackAt = (ctx.now || 0) + 1.5;
   }
 
@@ -221,6 +228,8 @@ export function createEnemyManager(ctx) {
       if (Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) <= radius) {
         e.pos.copy(e.home);
         e.state = 'idle'; e.plan = null; e.alerted = false;
+        e.wander = null;
+        zeroMotion(e);
         e.pos.y = heightAt(e.pos.x, e.pos.z);
       }
     }
@@ -263,32 +272,87 @@ export function createEnemyManager(ctx) {
     }
   }
 
-  // ---------- Movement helper ----------
-  function moveToward(e, tx, tz, speed, dt) {
-    const dx = tx - e.pos.x, dz = tz - e.pos.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.05) return false;
-    const ux = dx / d, uz = dz / d;
-    const step = speed * dt;
-    const nx = e.pos.x + ux * step, nz = e.pos.z + uz * step;
-    const tryMove = (mx, mz) => {
-      if (waterDepthAt(mx, mz) > 0.75) return false;
-      _tmp.x = mx; _tmp.z = mz;
-      const lim = PLAY_RADIUS - 1;
-      const l = Math.hypot(_tmp.x, _tmp.z);
-      if (l > lim) { _tmp.x *= lim / l; _tmp.z *= lim / l; }
-      ctx.props?.resolveCollisions(_tmp, e.radius * 0.65);
-      e.pos.x = _tmp.x; e.pos.z = _tmp.z;
-      return true;
-    };
-    let ok = tryMove(nx, nz);
-    if (!ok) ok = tryMove(nx, e.pos.z) || tryMove(e.pos.x, nz);
+  // ---------- Movement helpers ----------
+  // Wild creatures steer a horizontal velocity vector instead of teleport-stepping, so heavy
+  // species ramp up, coast and arc around turns. Collision rules (water depth 0.75, play
+  // radius, prop resolution) are the same as before.
+  function zeroMotion(e) {
+    e.vel.set(0, 0, 0);
+    e._prevYaw = undefined;
+  }
+
+  // Accepts a candidate position unless it is deep water, clamping to the play area and
+  // sliding around props. Returns true when the position was taken.
+  function tryStep(e, mx, mz) {
+    if (waterDepthAt(mx, mz) > 0.75) return false;
+    _tmp.x = mx; _tmp.z = mz;
+    const lim = PLAY_RADIUS - 1;
+    const l = Math.hypot(_tmp.x, _tmp.z);
+    if (l > lim) { _tmp.x *= lim / l; _tmp.z *= lim / l; }
+    ctx.props?.resolveCollisions(_tmp, e.radius * 0.65);
+    e.pos.x = _tmp.x; e.pos.z = _tmp.z;
+    return true;
+  }
+
+  // Integrates e.vel for one frame with axis-separated sliding. Blocked or clamped axes lose
+  // their velocity, so a sliding creature cannot cross water, props or the play-area edge,
+  // and does not jitter against them.
+  function stepVelocity(e, dt) {
+    const ox = e.pos.x, oz = e.pos.z;
+    const nx = ox + e.vel.x * dt, nz = oz + e.vel.z * dt;
+    let ok = tryStep(e, nx, nz);
+    if (!ok) {
+      e.pos.x = ox; e.pos.z = oz;
+      ok = tryStep(e, nx, oz);
+      if (!ok) {
+        e.pos.x = ox; e.pos.z = oz;
+        ok = tryStep(e, ox, nz);
+      }
+    }
     if (ok) {
-      e.yaw = dampAngle(e.yaw, faceYaw(ux, uz), 9, dt);
-      e.moving = true;
       e.pos.y = heightAt(e.pos.x, e.pos.z);
+      e.vel.x = (e.pos.x - ox) / dt;
+      e.vel.z = (e.pos.z - oz) / dt;
+    } else {
+      e.vel.x = 0; e.vel.z = 0;
     }
     return ok;
+  }
+
+  function moveToward(e, tx, tz, speed, dt) {
+    const H = e.handling;
+    const dx = tx - e.pos.x, dz = tz - e.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.05) {
+      e.vel.x = damp(e.vel.x, 0, H.brake, dt);
+      e.vel.z = damp(e.vel.z, 0, H.brake, dt);
+      return false;
+    }
+    const ux = dx / d, uz = dz / d;
+    // Ease off the throttle over the last 1.2 m so creatures settle onto their spot instead
+    // of orbiting it.
+    const arrive = Math.min(1, d / 1.2);
+    e.vel.x = damp(e.vel.x, ux * speed * arrive, H.accel, dt);
+    e.vel.z = damp(e.vel.z, uz * speed * arrive, H.accel, dt);
+    const ok = stepVelocity(e, dt);
+    if (ok) {
+      // Turn toward the direction actually travelled, so momentum shows as a turning arc.
+      const vl = Math.hypot(e.vel.x, e.vel.z);
+      if (vl > 0.05) e.yaw = dampAngle(e.yaw, faceYaw(e.vel.x / vl, e.vel.z / vl), H.turn, dt);
+      e.moving = true;
+    }
+    return ok;
+  }
+
+  // Brakes leftover momentum when the creature is not steering this frame (attacks, recover,
+  // alert, idle pauses after wandering).
+  function coast(e, dt) {
+    const H = e.handling;
+    e.vel.x = damp(e.vel.x, 0, H.brake, dt);
+    e.vel.z = damp(e.vel.z, 0, H.brake, dt);
+    if (Math.abs(e.vel.x) < 0.02) e.vel.x = 0;
+    if (Math.abs(e.vel.z) < 0.02) e.vel.z = 0;
+    if (e.vel.x !== 0 || e.vel.z !== 0) stepVelocity(e, dt);
   }
 
   // ---------- Attack resolution ----------
@@ -376,6 +440,9 @@ export function createEnemyManager(ctx) {
   function startAttack(e, now) {
     const player = ctx.player;
     const sp = e.species;
+    // Attacks play out in place: clear leftover momentum so telegraphs stay where they were
+    // drawn and a dash never inherits chase velocity.
+    zeroMotion(e);
     const dx = player.pos.x - e.pos.x, dz = player.pos.z - e.pos.z;
     const dist = Math.hypot(dx, dz) || 1;
     const ux = dx / dist, uz = dz / dist;
@@ -463,11 +530,12 @@ export function createEnemyManager(ctx) {
     e.moving = false;
 
     if (!e.alive) {
+      zeroMotion(e);
       if (now >= e.respawnAt) {
         const d = Math.hypot(player.pos.x - e.home.x, player.pos.z - e.home.z);
         if (d > 30 || now >= e.respawnAt + 25) respawn(e);
       }
-      e.model.animate(e.animT, { state: 'faint', move: 0 });
+      e.model.animate(e.animT, { state: 'faint', move: 0, lean: 0 });
       e.model.group.position.copy(e.pos);
       e.eliteRing && (e.eliteRing.visible = false);
       return;
@@ -496,7 +564,8 @@ export function createEnemyManager(ctx) {
         cancelPlan(e);
         e.state = 'frozen';
       }
-      e.model.animate(e.animT, { state: 'idle', move: 0 });
+      zeroMotion(e);
+      e.model.animate(e.animT, { state: 'idle', move: 0, lean: 0 });
       e.model.group.position.copy(e.pos);
       e.model.group.rotation.y = e.yaw + Math.sin(now * 40) * 0.015;
       return;
@@ -506,7 +575,8 @@ export function createEnemyManager(ctx) {
     // Staggered.
     if (now < e.staggeredUntil) {
       if (e.state !== 'staggered') { cancelPlan(e); e.state = 'staggered'; }
-      e.model.animate(e.animT, { state: 'hit', move: 0 });
+      zeroMotion(e);
+      e.model.animate(e.animT, { state: 'hit', move: 0, lean: 0 });
       e.model.group.position.copy(e.pos);
       e.model.group.rotation.y = e.yaw;
       return;
@@ -532,7 +602,8 @@ export function createEnemyManager(ctx) {
 
     // A capture target stops acting while an orb is inbound.
     if (e.captureTarget && e.state !== 'faint') {
-      e.model.animate(e.animT, { state: 'idle', move: 0 });
+      zeroMotion(e);
+      e.model.animate(e.animT, { state: 'idle', move: 0, lean: 0 });
       e.model.group.position.copy(e.pos);
       e.model.group.rotation.y = dampAngle(e.model.group.rotation.y, faceYaw(pdx, pdz), 6, dt);
       return;
@@ -544,7 +615,7 @@ export function createEnemyManager(ctx) {
         if (e.wander) {
           const wd = Math.hypot(e.wander.x - e.pos.x, e.wander.z - e.pos.z);
           if (wd < 0.7 || e.moveT <= 0) e.wander = null;
-          else moveToward(e, e.wander.x, e.wander.z, 1.25, dt);
+          else moveToward(e, e.wander.x, e.wander.z, wanderSpeed(e.handling), dt);
         }
         if (!e.wander && e.moveT <= 0) {
           e.moveT = 2.5 + Math.random() * 3.5;
@@ -557,6 +628,7 @@ export function createEnemyManager(ctx) {
           e.state = 'alert';
           e.stateUntil = now + 0.35;
           e.yaw = faceYaw(pdx, pdz);
+          e._prevYaw = undefined; // the alert snap is not a turn; don't bank for it
           ctx.audio?.playSfx('uiHover', { volume: 0.22 });
           ctx.labels?.callout?.(e.pos, '!', '#ffd27a');
         }
@@ -572,7 +644,7 @@ export function createEnemyManager(ctx) {
         if (dHome > 45) { evict(e); break; }
         if (e.weakened) { e.state = 'flee'; break; }
         const range = attackRange(e);
-        e.yaw = dampAngle(e.yaw, faceYaw(pdx, pdz), 8, dt);
+        e.yaw = dampAngle(e.yaw, faceYaw(pdx, pdz), e.handling.turn, dt);
         if (now >= e.nextAttackAt) {
           if (pdist <= range + 0.6) { startAttack(e, now); break; }
         }
@@ -633,7 +705,7 @@ export function createEnemyManager(ctx) {
         break;
       }
       case 'recover': {
-        e.yaw = dampAngle(e.yaw, faceYaw(pdx, pdz), 4, dt);
+        e.yaw = dampAngle(e.yaw, faceYaw(pdx, pdz), e.handling.turn, dt);
         if (now >= e.stateUntil) e.state = e.weakened ? 'flee' : 'chase';
         break;
       }
@@ -642,16 +714,26 @@ export function createEnemyManager(ctx) {
       }
     }
 
+    // Brake and slide leftover momentum on frames where the creature did not steer.
+    if (!e.moving) coast(e, dt);
+
     // Slow regen for non-elite stragglers out of combat keeps the world lively.
     if (e.state === 'idle' && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.03 * dt);
 
     // ---------- Presentation ----------
+    const H = e.handling;
+    const sp = Math.hypot(e.vel.x, e.vel.z);
     let ast = 'idle', move = 0;
     if (now < e.hitUntil || now < (e._quickAttackAt || 0) + 0.2) ast = 'hit';
     else if (e.state === 'windup') ast = 'cast';
     else if (e.state === 'attack' || e.state === 'dash') ast = 'attack';
-    else if (e.moving) { ast = 'run'; move = 1; }
-    e.model.animate(e.animT, { state: ast, move });
+    else if (sp > 0.25) { ast = 'run'; move = clamp(sp / Math.max(0.1, e.moveSpeed), 0, 1); }
+    // Bank into turns: normalise the yaw rate by the species' own turn rate so a Runewarden
+    // and a Sparkit both reach full lean at their own full turn speed.
+    const yr = e._prevYaw === undefined ? 0 : angleDelta(e._prevYaw, e.yaw) / Math.max(dt, 1e-4);
+    e._prevYaw = e.yaw;
+    const lean = ast === 'run' ? clamp(yr / Math.max(H.turn, 1), -1, 1) * 0.24 : 0;
+    e.model.animate(e.animT, { state: ast, move, lean });
     e.model.group.position.copy(e.pos);
     // Distance cull: nameplates already fade out at 48 m, so stop drawing the model a
     // little beyond that. Keeps a full regional population from blowing the draw-call
