@@ -139,14 +139,14 @@ const result = await page.evaluate(() => {
         if (jf > 3 && p.state === 'ground') { landed = true; landSquash = p._squash; break; }
       }
       const jumpPeakAtLanding = peak;
-      // Root must be visibly compressed during the landing frames, then spring back.
-      let minScaleY = 9, maxLean = 0;
+      // Root must be visibly compressed during the landing frames, then spring back (scale,
+      // pitch and lean all released).
+      let minScaleY = 9;
       for (let i = 0; i < 40; i++) {
         step();
         minScaleY = Math.min(minScaleY, model.root.scale.y / model.scale);
-        maxLean = Math.max(maxLean, Math.abs(model.root.rotation.z));
       }
-      const rootAfterLand = { sx: model.root.scale.x / model.scale, sy: model.root.scale.y / model.scale, rx: model.root.rotation.x };
+      const rootAfterLand = { sx: model.root.scale.x / model.scale, sy: model.root.scale.y / model.scale, rx: model.root.rotation.x, rz: model.root.rotation.z };
 
       // D. reversal: from run forward, press S and time until facing and moving backward.
       place(id);
@@ -186,6 +186,36 @@ const result = await page.evaluate(() => {
       const dodgeEndState = p.state;
       for (let i = 0; i < 30; i++) step();
 
+      // G. dodge out of a forward run (back along the runway): the dodge must exit carrying the
+      // dash's tail speed along the dodge direction, not the stale forward run velocity.
+      place(id);
+      aw.teleport(runway.dx * 6, 22 + runway.dz * 6); // start 6 m along the runway so the backward dodge + slide stay on it
+      p.stamina = 100; step(); input.clear();
+      input.keys.add('KeyW');
+      for (let i = 0; i < 72; i++) step();
+      const vBeforeDodge = speed();
+      input.keys.delete('KeyW');
+      input.keys.add('KeyS'); input.keys.add('ShiftLeft');
+      step();
+      input.keys.delete('ShiftLeft');
+      let gGuard = 0;
+      while (p.state !== 'dodge' && gGuard < 12) { step(); gGuard++; }
+      input.clear();
+      let dGuard = 0;
+      while (p.state === 'dodge' && dGuard < 80) { step(); dGuard++; }
+      const dodgeRushEndState = p.state;
+      const tail = P.dodge * 0.55;
+      const vBack = -(p.vel.x * runway.dx + p.vel.z * runway.dz);
+      const vLat = Math.abs(-p.vel.x * runway.dz + p.vel.z * runway.dx);
+      let slide = 0, restFrames = 0;
+      sx = p.pos.x; sz = p.pos.z;
+      for (; restFrames < 240; restFrames++) {
+        step();
+        slide += Math.hypot(p.pos.x - sx, p.pos.z - sz);
+        sx = p.pos.x; sz = p.pos.z;
+        if (speed() < 0.05) break;
+      }
+      const restSpeed = speed();
       rows.push({ id, runTarget: P.run, v25, v072, vRun, stopDist, peak, jumpTarget: P.peak, jumpSim: simJumpPeak(id), rev, vSprint, dash, landSquash });
 
       check(`${id}: reaches run speed ${P.run}`, Math.abs(vRun - P.run) / P.run < 0.02, `vRun=${vRun.toFixed(2)}`);
@@ -195,11 +225,43 @@ const result = await page.evaluate(() => {
       check(`${id}: reversal under 0.9 s`, rev > 0 && rev <= 0.9 + DT, `rev=${rev > 0 ? rev.toFixed(2) : 'n/a'} s`);
       check(`${id}: sprint matches profile`, Math.abs(vSprint - sprintSpeed(id)) / sprintSpeed(id) < 0.02, `vSprint=${vSprint.toFixed(2)} target=${sprintSpeed(id).toFixed(2)}`);
       check(`${id}: dodge ends on the ground and matches profile distance`, dodgeEndState === 'ground' && Math.abs(dash - dashDist(id)) <= dashTol(id), `dash=${dash.toFixed(2)} m target=${dashDist(id).toFixed(2)} m (±${dashTol(id).toFixed(2)}), end state=${dodgeEndState}`);
-      check(`${id}: landing squash compresses then releases`, landed && landSquash > 0.1 && minScaleY < 0.94 && Math.abs(rootAfterLand.sx - 1) < 0.01 && Math.abs(rootAfterLand.sy - 1) < 0.01 && Math.abs(rootAfterLand.rx) < 0.005, `squash@land=${landSquash.toFixed(2)} minScaleY=${minScaleY.toFixed(3)} scale after=${rootAfterLand.sx.toFixed(3)} rotX=${rootAfterLand.rx.toFixed(4)}`);
+      check(`${id}: landing squash compresses then releases`, landed && landSquash > 0.1 && minScaleY < 0.94 && Math.abs(rootAfterLand.sx - 1) < 0.01 && Math.abs(rootAfterLand.sy - 1) < 0.01 && Math.abs(rootAfterLand.rx) < 0.005 && Math.abs(rootAfterLand.rz) < 0.005, `squash@land=${landSquash.toFixed(2)} minScaleY=${minScaleY.toFixed(3)} scale after=${rootAfterLand.sx.toFixed(3)} rotX=${rootAfterLand.rx.toFixed(4)} rotZ=${rootAfterLand.rz.toFixed(4)}`);
+      check(`${id}: dodge out of a run exits along the dodge direction with tail speed`, dodgeRushEndState === 'ground' && Math.abs(vBack - tail) <= 0.6 && vLat <= 0.4 && restSpeed < 0.05 && slide <= tail / P.brake + 0.3, `ran at ${vBeforeDodge.toFixed(2)} m/s, exit back=${vBack.toFixed(2)} lateral=${vLat.toFixed(2)} (tail=${tail.toFixed(2)}), slide ${slide.toFixed(2)} m (v/brake=${(tail / P.brake).toFixed(2)} m), rest=${restSpeed.toFixed(3)}`);
     } catch (err) {
       check(`${id}: probe ran`, false, String(err && err.message || err));
     }
   }
+
+  // ---------- footstep cadence: sprint steps come faster than run steps ----------
+  // Spy on the synthesised 'step' cue (shared rule: stepInterval * clamp(runSpeed / speed)).
+  const footsteps = {};
+  try {
+    const sfx = ctx.audio;
+    const origSfx = sfx && typeof sfx.playSfx === 'function' ? sfx.playSfx : null;
+    let stepCalls = 0, sprintStepCalls = 0;
+    if (origSfx) sfx.playSfx = function (name, opts) { if (name === 'step') { stepCalls++; if (opts && opts.sprint) sprintStepCalls++; } return origSfx.call(this, name, opts); };
+    try {
+      fresh('cindercub'); place('cindercub');
+      input.keys.add('KeyW');
+      for (let i = 0; i < 72; i++) step(); // settle at run speed
+      stepCalls = 0; sprintStepCalls = 0;
+      for (let i = 0; i < 120; i++) step(); // 2 s at run
+      footsteps.runSteps = stepCalls;
+      input.keys.add('ShiftLeft');
+      for (let i = 0; i < 100; i++) step(); // reach sprint speed
+      stepCalls = 0; sprintStepCalls = 0;
+      for (let i = 0; i < 120; i++) step(); // 2 s at sprint
+      footsteps.sprintSteps = sprintStepCalls;
+      footsteps.staminaLeft = p.stamina;
+      input.keys.delete('ShiftLeft'); input.keys.delete('KeyW');
+      for (let i = 0; i < 60; i++) step();
+    } finally {
+      if (origSfx) sfx.playSfx = origSfx;
+    }
+  } catch (err) {
+    footsteps.error = String(err && err.message || err);
+  }
+  check('footsteps: sprint steps come faster than run steps (Cindercub, 2 s)', !footsteps.error && footsteps.runSteps >= 5 && footsteps.runSteps <= 7 && footsteps.sprintSteps >= footsteps.runSteps + 3 && footsteps.sprintSteps <= 12, footsteps.error || `run=${footsteps.runSteps} steps/2 s (interval 0.32 s), sprint=${footsteps.sprintSteps} steps/2 s (interval 0.32 × 6.4/10.0 = 0.205 s)`);
 
   // Ordering: weight shows up in how the creatures move.
   const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
@@ -300,12 +362,34 @@ const result = await page.evaluate(() => {
     for (let i = 0; i < 60; i++) step();
     wild.frozen = { spBeforeFreeze, drift: Math.hypot(fe.pos.x - fx, fe.pos.z - fz), state: fe.state, vel: Math.hypot(fe.vel.x, fe.vel.z) };
 
-    // Faint resets shared root coupling (scale + pitch): after the freeze lapses, cripple and finish it.
-    for (let i = 0; i < 40; i++) step();
-    aw.weaken(feid, 0.2);
-    aw.debugHit(feid, 'ember', 50);
-    for (let i = 0; i < 20; i++) step();
-    wild.faint = { alive: fe.alive, state: fe.state, scaleErr: Math.abs(fe.model.root.scale.x - fe.model.scale), pitch: Math.abs(fe.model.root.rotation.x) };
+    // Faint must clear the shared root coupling (scale, pitch and lean): kill a Sparkit while it
+    // is leaning into a turn. Its jack rig never writes root.rotation.z itself, so a leftover
+    // bank would stay on the root for the whole faint unless the wrapper resets it.
+    fresh('cindercub');
+    place('cindercub');
+    const kex = p.pos.x + runway.dx * 9, kez = p.pos.z + runway.dz * 9;
+    const keid = aw.spawn('sparkit', { x: kex, z: kez, level: 3 });
+    const ke = ctx.enemies.byId(keid);
+    ke.nextAttackAt = 1e9;
+    for (let i = 0; i < 40; i++) step(); // 0.35 s alert + start of chase, straight at the player
+    // Sidestep the player so the chaser has to carve a turn and banks into it.
+    aw.teleport(p.pos.x + runway.dz * 8, p.pos.z - runway.dx * 8);
+    let leanSeen = 0;
+    for (let i = 0; i < 90; i++) {
+      step();
+      leanSeen = Math.max(leanSeen, Math.abs(ke.model.root.rotation.z));
+      if (Math.abs(ke.model.root.rotation.z) > 0.08) break;
+    }
+    const leanAtKill = ke.model.root.rotation.z;
+    aw.weaken(keid, 0.5);
+    aw.debugHit(keid, 'ember', 9999);
+    for (let i = 0; i < 6; i++) step();
+    wild.faint = {
+      species: 'sparkit', alive: ke.alive, state: ke.state, leanSeen, leanAtKill,
+      scaleErr: Math.abs(ke.model.root.scale.x - ke.model.scale),
+      pitch: Math.abs(ke.model.root.rotation.x),
+      roll: Math.abs(ke.model.root.rotation.z),
+    };
   } catch (err) {
     wild.error = String(err && err.message || err);
   }
@@ -341,7 +425,7 @@ const result = await page.evaluate(() => {
     wild.waterError = String(err && err.message || err);
   }
 
-  return { rows, checks, glide, wild, runway: { cy: runway.cy, dx: runway.dx, dz: runway.dz, violation: runway.violation } };
+  return { rows, checks, glide, wild, footsteps, runway: { cy: runway.cy, dx: runway.dx, dz: runway.dz, violation: runway.violation } };
 });
 
 // ---------- report ----------
@@ -353,7 +437,8 @@ for (const r of result.rows) {
   console.log([r.id, f(r.vRun), f(r.v25), f(r.v072), f(r.stopDist), f(r.peak), f(r.jumpTarget), f(r.rev), f(r.vSprint), f(r.dash)].join('\t'));
 }
 const g = result.glide;
-console.log('\nGlide:', JSON.stringify(g, (k, v) => (typeof v === 'number' ? +v.toFixed(3) : v)));
+console.log('\nFootsteps:', JSON.stringify(result.footsteps));
+console.log('Glide:', JSON.stringify(g, (k, v) => (typeof v === 'number' ? +v.toFixed(3) : v)));
 console.log('Wild:', JSON.stringify(result.wild, (k, v) => (typeof v === 'number' ? +v.toFixed(3) : v)));
 
 // Wild-creature checks are appended here so they print with the rest.
@@ -369,7 +454,7 @@ else if (result.wild.chase) {
   } else push('wild: frozen probe produced data', false, 'no data');
   if (result.wild.faint) {
     const fa = result.wild.faint;
-    push('wild: faint resets root scale and pitch', !fa.alive && fa.state === 'faint' && fa.scaleErr < 1e-6 && fa.pitch < 1e-6, `alive=${fa.alive} scaleErr=${fa.scaleErr} pitch=${fa.pitch}`);
+    push('wild: faint clears root scale, pitch and lean (killed while banking)', !fa.alive && fa.state === 'faint' && fa.leanSeen > 0.08 && Math.abs(fa.leanAtKill) > 0.05 && fa.scaleErr < 1e-6 && fa.pitch < 1e-6 && fa.roll < 1e-6, `alive=${fa.alive} state=${fa.state} lean before kill=${f(fa.leanAtKill, 3)} rad, after: scaleErr=${fa.scaleErr} pitch=${fa.pitch} roll=${f(fa.roll, 6)}`);
   } else push('wild: faint probe produced data', false, 'no data');
 } else push('wild: chase probe produced data', false, 'no data');
 if (result.wild.waterError) push('wild: water probe ran', false, result.wild.waterError);

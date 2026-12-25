@@ -160,12 +160,17 @@ export function createPlayer(ctx) {
     return true;
   }
 
-  function endDodgeGround() {
+  // Leaves the dodge carrying the dash's tail speed along the dodge direction, so momentum
+  // continues smoothly into the normal controller and then brakes — no stale pre-dodge run or
+  // mid-air velocity resumes when the dodge ends.
+  function endDodgeGround(H) {
     const gh = heightAt(player.pos.x, player.pos.z);
     const depth = Math.max(0, WATER_LEVEL - gh);
-    if (depth > SWIM_DEPTH) { player.state = 'swim'; return; }
-    if (player.pos.y <= gh + 0.25) { player.pos.y = gh; player.vel.y = 0; player.state = 'ground'; }
-    else { player.state = 'air'; }
+    if (depth > SWIM_DEPTH) { player.vel.set(0, 0, 0); player.state = 'swim'; return; }
+    const tail = (H?.dodgeSpeed ?? DODGE.speed) * 0.55;
+    player.vel.set(player.dodgeDir.x * tail, 0, player.dodgeDir.z * tail);
+    if (player.pos.y <= gh + 0.25) { player.pos.y = gh; player.state = 'ground'; }
+    else { player.vel.y = -9; player.state = 'air'; } // keep the dodge's 9 m/s descent into free fall
   }
 
   player.update = function (dt) {
@@ -234,7 +239,7 @@ export function createPlayer(ctx) {
       ctx.props?.resolveCollisions(player.pos, 0.5);
       const gh = heightAt(player.pos.x, player.pos.z);
       if (player.pos.y <= gh + 0.3) { player.pos.y = gh; player.vel.y = 0; } else { player.pos.y = Math.max(gh, player.pos.y - 9 * dt); }
-      if (now >= player.dodgeUntil) { endDodgeGround(); state = player.state; }
+      if (now >= player.dodgeUntil) { endDodgeGround(H); state = player.state; }
       player._checkRegion();
       if (player.stamina <= 0.001) drain = 0;
     }
@@ -464,8 +469,8 @@ export function createPlayer(ctx) {
       if (sp > 2) {
         player._stepTimer -= dt;
         if (player._stepTimer <= 0) {
-          const cadence = drain === STAMINA.sprint ? sprintSpeed(active?.speed ?? 6.5, H) * buffed * lockFactor : runSpeed;
-          player._stepTimer = H.stepInterval * clamp(cadence / Math.max(1, sp), 0.6, 1.3);
+          // Cadence is set at run speed; sprinting (sp > runSpeed) shortens the interval.
+          player._stepTimer = H.stepInterval * clamp(runSpeed / Math.max(1, sp), 0.6, 1.3);
           ctx.audio?.playSfx('step', { sprint: drain === STAMINA.sprint });
         }
       }

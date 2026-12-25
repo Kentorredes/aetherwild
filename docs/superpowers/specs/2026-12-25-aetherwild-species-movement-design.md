@@ -1,6 +1,6 @@
 # Aetherwild — Per-species movement & handling (design)
 
-Date: 2026-12-25 · Status: implemented (2026-12-25; commits `3863ffb`..`0986e43` + docs)
+Date: 2026-12-25 · Status: implemented (2026-12-25; see Outcome)
 Amends `2026-12-24-aetherwild-design.md` §7.6 Exploration and traversal (traversal numbers
 become the Cindercub baseline) and adds movement profiles to the species data model.
 Outcome and measured values are at the end of this document.
@@ -109,10 +109,11 @@ Per-species table (run speed stays `SPECIES[id].stats.speed`; sprint = run × `s
 | Runewarden (big golem) | 4.5 / 3.8 / 4.2 / 2.2 | 1.40 → 7.6 | 1.32 / 26 | 6.2 / 4.4 | 2.0 | 2.0 | 13.6 (3.7) | 0.52 |
 
 Rationale in one line each: Sparkit is a lightning hare (snappiest, long dash, no wings → sinks);
-Mizzlet and Glimmoth are floaters (floatiest jumps and best glide); Breezle is the best glider
-(ribbon fox, lightweight); Chillop paddles well (water bird) but jumps short; Glacierne and
-Cinderox are large and heavy; Voltaroc is a big flyer; Bouldrin and Runewarden are stone: slow
-accel and turning, short heavy hop, poor glide, slow swim/climb, short dodge.
+Mizzlet and Glimmoth are floaters (long floaty jumps: Glimmoth has the highest jump and slowest
+sink, Mizzlet glides almost as well and is the best swimmer); Breezle is the best glider (fastest
+forward glide, ribbon fox, lightweight); Chillop paddles well (water bird) but jumps short;
+Glacierne and Cinderox are large and heavy; Voltaroc is a big flyer; Bouldrin and Runewarden are
+stone: slow accel and turning, short heavy hop, poor glide, slow swim/climb, short dodge.
 
 ## What changes
 
@@ -180,7 +181,7 @@ As above: profiles + `jumpVelocity` + `dashDistance` + `handlingFor`.
 ## Outcome (2026-12-25)
 
 Implemented as specified. `tests/movement.mjs` drives the dev build at a fixed 60 Hz step
-through `window.__aetherwild` and passes **64/64** checks (page errors: none); `npx vitest run`
+through `window.__aetherwild` and passes **71/71** checks (page errors: none); `npx vitest run`
 is 10 files / 46 tests green; `npx vite build` is clean; smoke 39/39 and `perf.mjs gpu` are
 unchanged (no new meshes, materials, textures or sounds).
 
@@ -202,9 +203,10 @@ Controlled creature, measured in-engine (m/s, m, s):
 - **Jump peaks** land 0.07 m under the nominal `jumpPeak` because the 60 Hz semi-implicit Euler
   step loses `v·dt/2` of height; the probe compares against a discrete simulation of the same
   integrator, so the profile ordering and the integrator agree.
-- **Dodge** at 60 Hz lands 0.1–0.3 m above `dashDistance()` (the 0.35 s falloff spans 22 frames
-  plus, depending on accumulated float time, one extra frame at the 0.55 tail factor). The probe
-  targets the discrete figure with that one-frame tolerance. No profile number changed.
+- **Dodge** at 60 Hz lands 0.25–0.45 m above `dashDistance()` (e.g. Cindercub 5.40 vs 4.99,
+  Sparkit 5.98 vs 5.53; the 0.35 s falloff spans 22 frames plus, depending on accumulated float
+  time, one extra frame at the 0.55 tail factor). The probe targets the discrete figure with that
+  one-frame tolerance. No profile number changed.
 - **Glide swap**: Mizzlet sinks 1.70 m/s at 9.58 m/s forward; swapping the active creature to
   Bouldrin mid-glide keeps `state === 'glide'` and the sink moves to 4.0 m/s (3.70 m/s measured
   over the 0.5 s window after a 0.2 s settle) while forward speed decays from 9.58 toward 6.2 m/s
@@ -213,14 +215,15 @@ Controlled creature, measured in-engine (m/s, m, s):
   4.03 m/s chase speed and settles with 0.000 m jitter facing its target (0.00 rad error). Frozen
   mid-chase at 3.98 m/s it drifts 0.000 m over 1 s with zero velocity. On the Mirrormere shore
   chasing a swimming player it walks 7.16 m to the waterline, never enters terrain below −0.750 m
-  (water depth 0.750 m, the 0.75 m limit) and settles with no jitter. A fainted Bouldrin has
-  root scale and pitch restored exactly.
+  (water depth 0.750 m, the 0.75 m limit) and settles with no jitter. A Sparkit killed while
+  banking into a turn (0.176 rad of lean on the frame before the kill) has root scale, pitch
+  and roll restored exactly once fainted.
 - **Dodge end-state fix (pre-existing bug found by the probe)**: `endDodgeGround()` wrote
   `player.state`, but `player.update` then wrote its stale local `state` ('dodge') back, so the
   dodge never ended — the player stayed in the dodge state at the 0.55 tail factor (and the
-  old build would crawl at 0.55 × 18.4 m/s until blocked). Fixed with
-  `if (now >= player.dodgeUntil) { endDodgeGround(); state = player.state; }` (commit `18daf20`).
-  The start-distance and speed of the dodge are unchanged.
+  old build would crawl at 0.55 × 18.4 m/s until blocked). Fixed by syncing the local state
+  after `endDodgeGround(H)` (commit `18daf20`, plus the exit-velocity fix under final review
+  below). The start-distance and speed of the dodge are unchanged.
 - **Tuning deviations from the plan text**:
   - `animate(t, { state, move, lean, pitch, land })` also takes `pitch`, damping the speed-change
     pitch toward a clamped target (run state only) rather than an instant tilt.
@@ -235,3 +238,28 @@ Controlled creature, measured in-engine (m/s, m, s):
     branches) zero the creature's velocity so windups and telegraphed dashes play in place.
   - Player yaw-rate sampling is clamped to ±1.5 × `H.turn` before damping so a teleport or snap
     cannot spike the bank.
+  - `_squash` decays at 5 s⁻¹ (the plan's value), not the ~8 s⁻¹ mentioned earlier in this
+    document; at touchdown it peaks at 0.55–0.62 and the root compresses to ≈0.92 scaleY before
+    springing back to exactly the species scale within 40 frames.
+  - Footstep cadence is `H.stepInterval × clamp(runSpeed / speed, 0.6, 1.3)` (0.32 s at Cindercub
+    run speed, 0.205 s at sprint), so sprint steps come faster than run steps.
+- **Final review fixes (fresh-context review after the first docs commit)**:
+  - *Faint kept the last bank.* The pre-update reset of `root.rotation.z` / `root.position.y` in
+    `creatureModel.js` was skipped for `state === 'faint'`, and the rigs that never write
+    `root.rotation.z` themselves (beast, sprite, fox, jack, moth, colossus) kept their last
+    leaning frame for the whole faint (probe measured 0.176 rad on a Sparkit killed mid-turn).
+    The reset now runs unconditionally before the rig update; rigs with their own faint root
+    pose (beast's `position.y = -0.1`) still apply it afterwards. The probe now kills a leaning
+    Sparkit mid-chase and asserts scale, pitch **and** roll are cleared.
+  - *Dodge exit velocity.* With the dodge now ending (see above), the stale pre-dodge velocity
+    resumed on the frame after the dash — a backward or sideways dodge out of a run slid along
+    the old run direction, and an air dodge resumed stale vertical speed. `endDodgeGround(H)`
+    now writes the dash's tail velocity (`0.55 × H.dodgeSpeed` along the dodge direction, zero
+    vertical, or the dodge's −9 m/s descent when exiting into air), so momentum continues into
+    the normal controller and brakes at `H.brake`. The probe dodges backward out of a full run
+    for every species and checks the exit velocity, lateral component and slide distance
+    (e.g. Cindercub exits at 10.12 m/s with 0.00 m/s lateral and slides 0.76 m).
+  - *Sprint footsteps.* The first implementation compared sprint speed against the sprint target
+    (`cadence / sp ≈ 1`), so sprint steps were no faster than run steps. Restored the planned
+    `runSpeed / sp` ratio; the probe counts the synthesised `step` cues over 2 s and measures
+    6 steps at run vs 9 at sprint (Cindercub).

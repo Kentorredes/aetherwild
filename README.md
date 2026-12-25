@@ -41,7 +41,7 @@ Traversal is per species: run speed is the active companion's Speed stat and spr
 | Species | Feel | Sprint m/s | Jump m | Glide fwd / sink m/s | Dash m | Swim m/s |
 |---|---|---|---|---|---|---|
 | Sparkit | Lightning hare: snappiest ground control, longest dash, no wings | 11.4 | 1.95 | 8.8 / 2.7 | 5.5 | 3.7 |
-| Mizzlet | Floating sprite: floatiest jump, best all-round glider, fast swimmer | 9.8 | 2.00 | 9.8 / 1.7 | 5.3 | 4.2 |
+| Mizzlet | Floating sprite: long floaty jump, quick in the air, fastest swimmer | 9.8 | 2.00 | 9.8 / 1.7 | 5.3 | 4.2 |
 | Breezle | Ribbon fox: the best glider, light and quick on its feet | 10.9 | 2.00 | 10.6 / 1.8 | 5.3 | 3.6 |
 | Glimmoth | Moth: highest jump and slowest sink, drifts down from anywhere | 10.3 | 2.05 | 10.2 / 1.6 | 5.1 | 3.2 |
 | Chillop | Puffin: paddles well, short hop, average on land | 9.0 | 1.70 | 8.6 / 2.3 | 4.8 | 3.9 |
@@ -52,7 +52,7 @@ Traversal is per species: run speed is the active companion's Speed stat and spr
 | Bouldrin | Stone golem: slow to start and turn, long skid, short heavy hop | 8.1 | 1.42 | 6.8 / 4.0 | 4.0 | 2.4 |
 | Runewarden | Great stone warden: the heaviest body, widest turns, shortest dash | 7.6 | 1.32 | 6.2 / 4.4 | 3.7 | 2.0 |
 
-Dodge distances are the ideal 0.35 s falloff from the profile's dodge speed (in-engine at 60 Hz the measured dash lands about 0.1–0.3 m higher). Exact numbers live in `src/game/handling.js` and are pinned by `src/game/handling.test.js`.
+Dodge distances are the ideal 0.35 s falloff from the profile's dodge speed (in-engine at 60 Hz the measured dash lands about 0.25–0.45 m higher). Exact numbers live in `src/game/handling.js` and are pinned by `src/game/handling.test.js`.
 
 ## How it plays
 

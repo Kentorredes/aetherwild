@@ -629,10 +629,11 @@ export function buildCreatureModel(speciesId) {
       this._t = t;
       // Rigs may set their own root roll (waddle, stomp sway) and bob; reset before they run so
       // the lean and landing compression below stack on top of whatever pose the rig chose.
-      if (a.state !== 'faint') {
-        built.root.rotation.z = 0;
-        built.root.position.y = rootBaseY;
-      }
+      // This also runs on faint: rigs that never write root.rotation.z (beast, sprite, fox, jack,
+      // moth, colossus) would otherwise keep the last leaning frame, and rigs that do write it
+      // (puffin, golem) assign it after this reset, as does the beast's faint root.position.y.
+      built.root.rotation.z = 0;
+      built.root.position.y = rootBaseY;
       built.update(t, a);
       if (a.state === 'faint') {
         // Faint poses live on inner nodes; only undo the shared coupling so nothing sticks.
