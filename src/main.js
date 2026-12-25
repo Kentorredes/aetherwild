@@ -1,6 +1,7 @@
 import './styles/base.css';
 import './styles/hud.css';
 import './styles/screens.css';
+import './styles/touch.css';
 import * as THREE from 'three';
 import { createRenderer } from './engine/renderer.js';
 import { createSky } from './engine/sky.js';
@@ -26,6 +27,7 @@ import { ENERGY } from './game/combatRules.js';
 import { createWorldLabels } from './ui/worldLabels.js';
 import { createHud } from './ui/hud.js';
 import { createScreens } from './ui/screens.js';
+import { createTouch } from './ui/touch.js';
 import { createAudio } from './engine/audio.js';
 
 const canvas = document.getElementById('game');
@@ -111,6 +113,7 @@ labels.toast = (text, opts) => ctx.hud?.toast?.(text, opts);
 ctx.labels = labels;
 ctx.hud = createHud(ctx);
 screens = createScreens(ctx);
+ctx.touch = createTouch(ctx);
 
 const rosterMode = new URLSearchParams(location.search).has('roster');
 
@@ -135,7 +138,7 @@ ctx.player.syncActiveCreature = syncActiveCreature;
 function requestGameLock() {
   suppressLockPause = false;
   input.clear();
-  input.requestLock();
+  if (!input.touchLook) input.requestLock(); // phones look by dragging; no pointer lock there
 }
 
 function goMode(mode) {
@@ -264,6 +267,7 @@ store.on('modeChanged', ({ mode, prev }) => {
   screens?.syncMode(mode);
   uiRoot.classList.toggle('ui-overlay', mode !== 'playing');
   ctx.hud.setVisible(mode === 'playing');
+  ctx.touch?.setVisible(mode === 'playing');
   if (mode === 'title') resetForTitle();
   if (mode === 'playing') {
     syncActiveCreature();
@@ -449,6 +453,7 @@ else {
   uiRoot.classList.toggle('ui-overlay', store.get().mode !== 'playing');
   screens.syncMode(store.get().mode);
   ctx.hud.setVisible(false);
+  ctx.touch?.setVisible(false);
   titleT = 3.2;
   titleCamera(0.016);
 }
@@ -509,7 +514,7 @@ function snapshot() {
 }
 
 const hooks = {
-  ctx, store, input, audio: ctx.audio, snapshot,
+  ctx, store, input, audio: ctx.audio, touch: ctx.touch, snapshot,
   LAKE, PLAY_RADIUS, SPAWN, heightAt,
   perf() {
     const s = perf.samples;
@@ -540,6 +545,7 @@ const hooks = {
     store.emit('partyChanged', s);
     screens.syncMode('playing');
     ctx.hud.setVisible(true);
+    ctx.touch?.setVisible(true);
     ctx.hud.refresh();
     return true;
   },
@@ -591,7 +597,12 @@ const hooks = {
     if (s.mode === 'partyMenu') screens.refresh();
     return s.shards;
   },
-  stepSeconds(seconds) { const n = Math.round(seconds * 60); for (let i = 0; i < n; i++) step(1 / 60); },
+  stepSeconds(seconds) {
+    const n = Math.round(seconds * 60);
+    // Mirror frame(): one input frame boundary per simulated step so accumulated look/clicks
+    // are consumed exactly once, like they are in real play.
+    for (let i = 0; i < n; i++) { step(1 / 60); input.endFrame(); }
+  },
   loseLock() { handleLockLost(); },
   wipeParty() {
     const s = store.get();

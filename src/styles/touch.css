@@ -1,0 +1,178 @@
+/* Aetherwild — phone touch controls. Only active when <html class="touch"> is set
+   (src/ui/touch.js); desktop keeps its keyboard + mouse HUD untouched. */
+
+.touch-ui { position: absolute; inset: 0; pointer-events: none; z-index: 15; }
+.touch-ui[data-visible="false"] { display: none; }
+
+/* =====================================================================
+   Floating joystick (left 42%)
+   ===================================================================== */
+.touch-stick-zone {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 42%;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-stick-base {
+  position: absolute;
+  left: 0; top: 0;
+  width: 112px; height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  display: none;
+  border: 1.5px solid rgba(255, 227, 166, 0.5);
+  background: radial-gradient(circle, rgba(10, 16, 28, 0.06) 0%, rgba(10, 16, 28, 0.3) 68%, rgba(10, 16, 28, 0.46) 100%);
+  box-shadow: 0 0 0 1px rgba(10, 16, 28, 0.35), inset 0 0 18px rgba(255, 227, 166, 0.12);
+  pointer-events: none;
+}
+.touch-stick-zone.held .touch-stick-base { display: block; }
+.touch-stick-knob {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 44px; height: 44px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 36% 30%, rgba(255, 244, 214, 0.95), rgba(216, 180, 108, 0.85) 48%, rgba(120, 88, 40, 0.92) 100%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 16px rgba(255, 227, 166, 0.35);
+  pointer-events: none;
+}
+
+/* =====================================================================
+   Touch buttons
+   ===================================================================== */
+.t-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px; height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 227, 166, 0.45);
+  background: radial-gradient(circle at 35% 28%, rgba(46, 60, 88, 0.78), rgba(10, 16, 28, 0.74) 72%);
+  color: var(--ink);
+  box-shadow: 0 6px 18px rgba(2, 6, 16, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  pointer-events: auto;
+  transition: transform 0.08s ease, background 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.t-btn.pressed {
+  transform: scale(0.92);
+  background: radial-gradient(circle at 35% 28%, rgba(255, 227, 166, 0.5), rgba(120, 88, 40, 0.72) 76%);
+  border-color: rgba(255, 227, 166, 0.85);
+}
+.t-btn.on {
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+  box-shadow: 0 0 0 2px rgba(255, 227, 166, 0.5), 0 0 18px rgba(255, 227, 166, 0.45), inset 0 0 12px rgba(255, 227, 166, 0.22);
+}
+
+/* First working cluster; the final layout with the HUD actions is settled in the layout pass. */
+.touch-actions {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  width: 190px;
+  height: 190px;
+  pointer-events: none;
+}
+.touch-actions .t-btn { position: absolute; }
+.touch-actions .t-attack { right: 0; bottom: 0; width: 88px; height: 88px; }
+.touch-actions .t-jump { right: 6px; bottom: 102px; width: 64px; height: 64px; }
+.touch-actions .t-dodge { right: 84px; bottom: 86px; width: 56px; height: 56px; }
+.touch-actions .t-sprint { right: 116px; bottom: 158px; width: 56px; height: 56px; }
+
+.touch-menu {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  display: flex;
+  gap: 10px;
+  pointer-events: none;
+}
+.touch-menu .t-btn { width: 48px; height: 48px; }
+
+/* =====================================================================
+   Portrait rotate overlay
+   ===================================================================== */
+.touch-rotate {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 32px;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 40%, rgba(16, 24, 42, 0.96), rgba(4, 7, 14, 0.98) 76%);
+  color: var(--ink);
+  pointer-events: auto;
+  touch-action: none;
+}
+.touch-rotate p {
+  margin: 0;
+  max-width: 280px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+  color: var(--gold-bright);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
+}
+.touch-rotate-icon { color: var(--gold-bright); animation: touchRotateHint 2.6s ease-in-out infinite; }
+@keyframes touchRotateHint {
+  0%, 18% { transform: rotate(0deg); }
+  58%, 100% { transform: rotate(90deg); }
+}
+@media (orientation: portrait) {
+  html.touch .touch-rotate { display: flex; }
+}
+
+/* =====================================================================
+   Short landscape phone screens: compact title so Begin Journey is tappable.
+   (The full compact-menu pass for every screen lands in the layout step.)
+   ===================================================================== */
+html.touch .screen { touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+@media (max-height: 520px) {
+  html.touch .screen-title { align-items: flex-start; overflow-y: auto; }
+  html.touch .screen-title .title-content { margin: auto 0; padding: 10px 16px 14px; max-width: 760px; }
+  html.touch .title-emblem { display: none; }
+  html.touch .title-kicker { font-size: 10px; margin-bottom: 4px; }
+  html.touch .title-logo { font-size: 46px; }
+  html.touch .title-rule { margin: 6px auto 4px; width: min(300px, 60vw); }
+  html.touch .title-tagline { font-size: 13px; margin-bottom: 6px; }
+  html.touch .title-premise { font-size: 12px; line-height: 1.45; margin-bottom: 10px; max-width: 560px; }
+  html.touch .title-actions { gap: 10px; }
+  html.touch .title-actions .btn { min-height: 44px; padding: 11px 22px; font-size: 13px; }
+  html.touch .title-footer { display: none; }
+  html.touch .title-controls { margin-top: 10px; padding: 10px 14px; }
+
+  /* Starter select: three compact cards side by side so a Choose button is on screen. */
+  html.touch .screen-starter { padding: 8px 12px; }
+  html.touch .starter-inner { gap: 8px; }
+  html.touch .starter-head .kicker,
+  html.touch .starter-head .screen-sub { display: none; }
+  html.touch .starter-head .screen-title-lg { font-size: 20px; margin: 0; letter-spacing: 0.14em; }
+  html.touch .starter-grid { gap: 10px; }
+  html.touch .starter-card { border-radius: 14px; }
+  html.touch .starter-ornament,
+  html.touch .starter-lore,
+  html.touch .starter-kit { display: none; }
+  html.touch .starter-el { padding: 7px 12px 6px; }
+  html.touch .starter-el-name { font-size: 11px; }
+  html.touch .starter-body { padding: 6px 12px 8px; gap: 6px; }
+  html.touch .starter-name { font-size: 20px; }
+  html.touch .starter-stats { padding: 2px 0; gap: 4px; }
+  html.touch .starter-foot-btn { padding: 4px 10px 10px; }
+  html.touch .starter-choose { min-height: 44px; padding: 10px 12px; font-size: 13px; }
+  html.touch .starter-foot .btn { min-height: 34px; font-size: 11px; }
+}

@@ -7,6 +7,7 @@ import { canGlide, shouldSwimRespawn, staminaTick, STAMINA, DODGE, SWIM_DEPTH } 
 import { handlingFor, jumpVelocity, sprintSpeed, glideTurn } from './handling.js';
 import { buildCreatureModel, disposeCreatureModel } from './creatureModel.js';
 import { damp, dampAngle, clamp, angleDelta } from '../engine/math.js';
+import { TOUCH_LOOK_GAIN } from '../engine/touchMath.js';
 
 const SENS = 0.0024;
 const CAM_DIST = 6.5;
@@ -182,9 +183,11 @@ export function createPlayer(ctx) {
 
     // ---------- Camera look ----------
     if (input?.lookActive) {
-      // Pointer-locked mouse look or touch drag-to-look (touch deltas feed input.mouse via addLook).
-      player.cameraYaw -= (input.mouse.dx || 0) * SENS;
-      player.cameraPitch = clamp(player.cameraPitch + (input.mouse.dy || 0) * SENS, -0.55, 1.15);
+      // Pointer-locked mouse look or touch drag-to-look (touch deltas feed input.mouse via addLook,
+      // in CSS pixels; touch drags use their own gain so a 180° turn fits a phone screen).
+      const lookSens = input.touchLook ? TOUCH_LOOK_GAIN : SENS;
+      player.cameraYaw -= (input.mouse.dx || 0) * lookSens;
+      player.cameraPitch = clamp(player.cameraPitch + (input.mouse.dy || 0) * lookSens, -0.55, 1.15);
     } else if (input && !input.touchLook) {
       // Keyboard camera fallback when pointer lock is not active (Q/E are skills, so use arrows).
       if (input.isDown('ArrowLeft')) player.cameraYaw += 1.8 * dt;
