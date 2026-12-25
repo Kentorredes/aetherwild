@@ -34,6 +34,26 @@ Open the dev or preview URL in a desktop browser, click **Begin Journey**, pick 
 | `Esc` | Pause / close the current menu |
 | `M` | Mute / unmute audio |
 
+Traversal is per species: run speed is the active companion's Speed stat and sprinting multiplies it by that species' sprint factor (Cindercub baseline: 6.4 m/s run, 10.0 m/s sprint), while acceleration, braking, turning, jump height, glide, climb, swim and dodge each follow the creature's own handling profile — a Runewarden carries real weight through a turn, a Sparkit changes direction almost on the spot. Wild creatures move on the same principles, with per-species inertia and turn rates.
+
+## Movement traits
+
+| Species | Feel | Sprint m/s | Jump m | Glide fwd / sink m/s | Dash m | Swim m/s |
+|---|---|---|---|---|---|---|
+| Sparkit | Lightning hare: snappiest ground control, longest dash, no wings | 11.4 | 1.95 | 8.8 / 2.7 | 5.5 | 3.7 |
+| Mizzlet | Floating sprite: floatiest jump, best all-round glider, fast swimmer | 9.8 | 2.00 | 9.8 / 1.7 | 5.3 | 4.2 |
+| Breezle | Ribbon fox: the best glider, light and quick on its feet | 10.9 | 2.00 | 10.6 / 1.8 | 5.3 | 3.6 |
+| Glimmoth | Moth: highest jump and slowest sink, drifts down from anywhere | 10.3 | 2.05 | 10.2 / 1.6 | 5.1 | 3.2 |
+| Chillop | Puffin: paddles well, short hop, average on land | 9.0 | 1.70 | 8.6 / 2.3 | 4.8 | 3.9 |
+| Cindercub | Balanced beast: the baseline every profile is measured against | 10.0 | 1.80 | 9.0 / 2.4 | 5.0 | 3.5 |
+| Glacierne | Big puffin: heavy build, slow to turn, steady wings | 8.6 | 1.62 | 9.6 / 2.0 | 4.6 | 3.3 |
+| Cinderox | Big beast: big momentum, low heavy jump, weak glide | 9.0 | 1.50 | 8.0 / 3.2 | 4.3 | 3.0 |
+| Voltaroc | Colossus: big flyer with the fastest glide, slow on the ground | 10.9 | 1.85 | 10.8 / 1.9 | 4.8 | 3.4 |
+| Bouldrin | Stone golem: slow to start and turn, long skid, short heavy hop | 8.1 | 1.42 | 6.8 / 4.0 | 4.0 | 2.4 |
+| Runewarden | Great stone warden: the heaviest body, widest turns, shortest dash | 7.6 | 1.32 | 6.2 / 4.4 | 3.7 | 2.0 |
+
+Dodge distances are the ideal 0.35 s falloff from the profile's dodge speed (in-engine at 60 Hz the measured dash lands about 0.1–0.3 m higher). Exact numbers live in `src/game/handling.js` and are pinned by `src/game/handling.test.js`.
+
 ## How it plays
 
 - **Explore.** Six regions ring the central Heartfield: the lake bowl of Mirrormere, the snowy peaks of Frostspine, the lava-cracked Cinder Crag, windswept Stormreach and the terraced ruins of Ruinhollow. Travelling with a stamina budget — sprinting, gliding, climbing, swimming and dodging all draw from the same wheel — is the core of movement.
@@ -73,6 +93,7 @@ Open the dev or preview URL in a desktop browser, click **Begin Journey**, pick 
 | `npm run smoke` | End-to-end Playwright smoke test against `vite preview` (boots its own preview on port 4173, or uses `BASE_URL`) |
 | `node tests/capture.mjs [url] [prefix]` | Dev tool (dev server running): regenerates the `docs/screenshots/15-*.png` visual-QA shots (override the file prefix with the third argument) |
 | `node tests/perf.mjs` | Dev tool (dev server running): prints draw calls, triangles and frame time per scene |
+| `node tests/movement.mjs [url]` | Dev tool (dev server running): per-species handling probe — measures acceleration, stop distance, jump peak, reversal, sprint, dodge, glide-sink swap and wild-creature inertia in-engine and checks them against the design table |
 
 The smoke test walks the full loop in a real browser: boot → starter select → keyboard traversal and swimming → border clamp → the reaction table → capture and the double-throw guard → overflow to the Stable → party menu levelling and swapping → Beacon awaken, rest and fast travel → pause on pointer-lock loss with a frozen simulation → party wipe and revive → reload with fresh state. It writes step screenshots to `docs/screenshots/smoke-*.png`.
 
@@ -82,6 +103,7 @@ The smoke test walks the full loop in a real browser: boot → starter select �
 - [Three.js](https://threejs.org) renderer with ACES tone mapping, a custom `EffectComposer` (RenderPass + subtle UnrealBloom + a display-space grade pass with vignette and dither), 4× MSAA on hardware GPUs, and a 1.75 device-pixel-ratio cap.
 - Everything visual is procedural: no external art assets. Surface richness comes from a small painted-card and noise-detail pipeline generated at boot (see `src/engine/props.js` and `src/engine/detail.js`): alpha-tested grass/reed/flower cards with wind sway, a single seamless noise tile sampled in world space on terrain, bark, foliage, rock and ruins, vertex-coloured trail/snow/wet-shore blending, a shader water surface with sky reflection and sun glitter, and instanced cloud sheets.
 - WebAudio synthesis for all music (region-keyed generative pads, plucks and arps) and 28 SFX recipes.
+- Creatures handle per species. `src/game/handling.js` holds one pure movement profile per species (acceleration, braking, turn rate, air control, sprint factor, jump peak and gravity, glide forward/sink, climb, swim, dodge speed, footstep interval). The player controller reads the active creature's profile fresh every frame, so swapping mid-glide or mid-air changes the handling immediately; wild creatures use the same profiles for acceleration, braking, turn rate and idle wander speed instead of stepping toward targets. Motion coupling is animation-only: the creature model banks into turns, pitches with speed changes and compresses on landing (`src/game/creatureModel.js`), and rigs blend their gait continuously with actual speed.
 - Vitest for unit tests, Playwright (Chromium, SwiftShader-capable) for the smoke test and screenshots.
 
 ## Project layout
@@ -95,9 +117,10 @@ src/
   styles/                base tokens, HUD, screens
   data/                  elements, species, regions
   engine/                renderer, terrain, water, sky, props, detail, particles, input, audio, math
-  game/                  state, creature, player, traversal, playerCombat, skills, reactions
-                         (reaction table), combat, enemy, projectiles, capture (+captureSystem),
-                         worldObjects, creatureModel
+  game/                  state, creature, handling (per-species movement profiles), player,
+                         traversal, playerCombat, skills, reactions (reaction table), combat,
+                         enemy, projectiles, capture (+captureSystem), worldObjects,
+                         creatureModel
   ui/                    hud, screens, worldLabels, minimap, icons, dom
 docs/
   superpowers/specs/     design spec
@@ -107,10 +130,11 @@ tests/
   smoke.mjs              end-to-end smoke test (npm run smoke)
   capture.mjs            dev tool: regenerates the 1440x900 docs/screenshots/15-*.png QA shots
   perf.mjs               dev tool: logs draw calls, triangles and frame time per scene
+  movement.mjs           dev tool: per-species handling probe (checks handling against the design table)
   shot.mjs               one-off screenshot helper
 ```
 
-`capture.mjs` and `perf.mjs` expect a dev server on `http://localhost:5173` (`npm run dev`) and use the real GPU via ANGLE/D3D11 when available.
+`capture.mjs`, `perf.mjs` and `movement.mjs` expect a dev server on `http://localhost:5173` (`npm run dev`) and use the real GPU via ANGLE/D3D11 when available.
 
 ## Notes
 
@@ -125,12 +149,14 @@ Budget: fewer than 160 draw calls and 350k triangles per frame, 1440×900, DPR c
 | Scene | Draw calls | Triangles | Avg frame | FPS |
 |---|---|---|---|---|
 | Heartfield spawn, idle (5 s) | 87 | 180,365 | 16.67 ms | 60.0 |
-| Heartfield, player + 3 Sparkits in melee range (5 s) | 125 | 189,921 | 16.72 ms | 59.8 |
-| Mirrormere, regional wild population (3 s) | 88 | 181,311 | 16.67 ms | 60.0 |
+| Heartfield, player + 3 Sparkits in melee range (5 s) | 128 | 190,019 | 16.72 ms | 59.8 |
+| Mirrormere, regional wild population (3 s) | 98 | 184,477 | 16.67 ms | 60.0 |
 | Frostspine, regional wild population (3 s) | 79 | 168,679 | 16.67 ms | 60.0 |
-| Cinder Crag, regional wild population (3 s) | 140 | 194,891 | 16.67 ms | 60.0 |
-| Stormreach, regional wild population (3 s) | 91 | 171,325 | 16.67 ms | 60.0 |
-| Ruinhollow, regional wild population (3 s) | 111 | 189,493 | 16.67 ms | 60.0 |
+| Cinder Crag, regional wild population (3 s) | 151 | 198,051 | 16.67 ms | 60.0 |
+| Stormreach, regional wild population (3 s) | 92 | 171,341 | 16.67 ms | 60.0 |
+| Ruinhollow, regional wild population (3 s) | 114 | 189,561 | 16.67 ms | 60.0 |
+
+Wild-creature and combat scenes vary by a handful of draw calls between runs because the creatures wander and fight in real time (so the number of models inside the 52 m cull distance changes); the table is one clean run after per-species movement landed.
 
 What keeps it inside the budget:
 
@@ -139,6 +165,6 @@ What keeps it inside the budget:
 - Props are instanced with hard population caps (450 trees, 250 rocks, 2,500 grass tufts, 80 crystals/ruins), particles/rings/beams/pillars/projectiles/nameplates are pre-allocated pools.
 - Surface detail adds no draw calls: one 128×128 seamless noise tile is shared by terrain, bark, foliage, rock and ruin materials through `onBeforeCompile` (`src/engine/detail.js`), and world-space sampling makes it tile-free per object. Grass (2,400 blade-card tufts), flowers (one batch) and all tree/rock/ruin parts stay in instanced batches; wind sway runs in the vertex shader from a single time uniform. The 12 cloud sheets render as one `InstancedMesh` (previously 11 separate planes). Painted card textures (grass blades, petals) are tiny canvases generated once at boot.
 
-Known limit: packing six or more wild creatures on top of the player in one camera frame is a deliberate stress case and reaches ~209 draw calls (201,513 triangles, 17.2 ms, 58 fps on the RTX 4060). Triangles stay well under 350k there; draw calls only exceed 160 in that artificial pile-up, not in normal exploration or 3–4 creature fights.
+Known limit: packing six or more wild creatures on top of the player in one camera frame is a deliberate stress case and reaches ~214–218 draw calls (about 201.5k triangles, 17.1–17.2 ms, ~58 fps on the RTX 4060). Triangles stay well under 350k there; draw calls only exceed 160 in that artificial pile-up, not in normal exploration or 3–4 creature fights.
 
 The test environment's software fallback (SwiftShader, used by the smoke test for portability) renders the same frames at ~6 fps (≈160 ms); that figure reflects CPU rasterisation, not the game's GPU cost, so it is not listed as a performance result.

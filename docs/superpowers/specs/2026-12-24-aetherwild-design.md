@@ -143,6 +143,7 @@ Base stats scale by role: HP 110–170, ATK 18–28, move speed 6.0–7.5 m/s. L
 
 ### 7.6 Exploration and traversal
 
+- **Per-species handling** (2026-12-25, `2026-12-25-aetherwild-species-movement-design.md`): the numbers below are the Cindercub baseline. Each species overrides them through its movement profile in `src/game/handling.js` — run speed × `sprintFactor`, acceleration/braking/turn rate/air control, jump peak and gravity, glide forward/sink, climb, swim, dodge speed and footstep cadence — and wild creatures move with per-species inertia and turn rates instead of teleport-stepping.
 - **Camera**: third-person orbit; pointer-locked mouse look (yaw/pitch), camera collides with terrain, distance 6.5 m, FOV 60→68 while gliding/sprinting.
 - **Move**: WASD relative to camera, 6.5 m/s run, 10 m/s sprint (hold Shift, 15 stamina/s).
 - **Jump**: Space, ~1.8 m height, coyote time 0.12 s.
