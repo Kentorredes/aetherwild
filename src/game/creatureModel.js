@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SPECIES } from '../data/species.js';
 import { ELEMENTS } from '../data/elements.js';
+import { clamp } from '../engine/math.js';
 
 // ---------- shared geometry / materials ----------
 const GEO = {
@@ -600,6 +601,7 @@ export function buildCreatureModel(speciesId) {
   group.name = `creature:${speciesId}`;
   group.add(built.root);
   const S = sp.model.scale || 1;
+  const rootBaseY = built.root.position.y;
   built.root.scale.setScalar(S);
   built.root.traverse((o) => { if (o.isMesh) o.frustumCulled = true; });
 
@@ -612,14 +614,37 @@ export function buildCreatureModel(speciesId) {
     scale: S,
     height: 1.9 * S,
     baseY: 0,
-    _anim: { state: 'idle', move: 0, speed: 1 },
+    _anim: { state: 'idle', move: 0, speed: 1, lean: 0, pitch: 0, land: 0 },
     _t: 0,
     animate(t, anim = {}) {
-      const a = { state: anim.state ?? this._anim.state, move: anim.move ?? this._anim.move, speed: anim.speed ?? this._anim.speed };
+      const a = {
+        state: anim.state ?? this._anim.state,
+        move: anim.move ?? this._anim.move,
+        speed: anim.speed ?? this._anim.speed,
+        lean: anim.lean ?? this._anim.lean ?? 0,
+        pitch: anim.pitch ?? this._anim.pitch ?? 0,
+        land: anim.land ?? this._anim.land ?? 0,
+      };
       this._anim = a;
       this._t = t;
+      // Rigs may set their own root roll (waddle, stomp sway) and bob; reset before they run so
+      // the lean and landing compression below stack on top of whatever pose the rig chose.
+      if (a.state !== 'faint') {
+        built.root.rotation.z = 0;
+        built.root.position.y = rootBaseY;
+      }
       built.update(t, a);
-      if (a.state !== 'faint') built.root.rotation.z = 0;
+      if (a.state === 'faint') {
+        // Faint poses live on inner nodes; only undo the shared coupling so nothing sticks.
+        built.root.rotation.x = 0;
+        built.root.scale.setScalar(S);
+      } else {
+        built.root.rotation.z += a.lean;
+        built.root.rotation.x = -a.pitch;
+        const comp = clamp(a.land, 0, 1);
+        built.root.scale.set(S * (1 + 0.08 * comp), S * (1 - 0.16 * comp), S * (1 + 0.08 * comp));
+        if (comp > 0) built.root.position.y -= 0.3 * S * comp;
+      }
     },
     setState(state, move = 0) {
       this._anim = { ...this._anim, state, move };
