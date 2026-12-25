@@ -181,10 +181,11 @@ export function createPlayer(ctx) {
     const st = ctx.store.get();
 
     // ---------- Camera look ----------
-    if (input?.locked) {
+    if (input?.lookActive) {
+      // Pointer-locked mouse look or touch drag-to-look (touch deltas feed input.mouse via addLook).
       player.cameraYaw -= (input.mouse.dx || 0) * SENS;
       player.cameraPitch = clamp(player.cameraPitch + (input.mouse.dy || 0) * SENS, -0.55, 1.15);
-    } else if (input) {
+    } else if (input && !input.touchLook) {
       // Keyboard camera fallback when pointer lock is not active (Q/E are skills, so use arrows).
       if (input.isDown('ArrowLeft')) player.cameraYaw += 1.8 * dt;
       if (input.isDown('ArrowRight')) player.cameraYaw -= 1.8 * dt;
@@ -193,8 +194,8 @@ export function createPlayer(ctx) {
     }
 
     // ---------- Input direction ----------
-    const ix = (input?.isDown('KeyD') ? 1 : 0) - (input?.isDown('KeyA') ? 1 : 0);
-    const iz = (input?.isDown('KeyW') ? 1 : 0) - (input?.isDown('KeyS') ? 1 : 0);
+    const ix = (input?.isDown('KeyD') ? 1 : 0) - (input?.isDown('KeyA') ? 1 : 0) + (input?.axis?.x || 0);
+    const iz = (input?.isDown('KeyW') ? 1 : 0) - (input?.isDown('KeyS') ? 1 : 0) + (input?.axis?.y || 0);
     const moving = ix !== 0 || iz !== 0;
     let dirX = 0, dirZ = 0;
     if (moving) {
@@ -206,13 +207,15 @@ export function createPlayer(ctx) {
       dirX /= l; dirZ /= l;
     }
 
-    const shiftHeld = SHIFT_CODES.some((c) => input?.isDown(c));
-    if (shiftHeld && !player._shiftWasDown) player._shiftDownAt = now;
-    if (!shiftHeld && player._shiftWasDown) {
+    const shiftHeld = SHIFT_CODES.some((c) => input?.isDown(c));      // physical or virtual: sprint
+    const shiftPhys = SHIFT_CODES.some((c) => input?.keys?.has(c));   // physical only: tap-dodge
+    if (shiftPhys && !player._shiftWasDown) player._shiftDownAt = now;
+    if (!shiftPhys && player._shiftWasDown) {
       const dur = now - player._shiftDownAt;
       if (dur < DODGE.tapMax) tryDodge(dirX, dirZ);
     }
-    player._shiftWasDown = shiftHeld;
+    player._shiftWasDown = shiftPhys;
+    if (input?.consumePressed('TouchDodge')) tryDodge(dirX, dirZ);
 
     const spacePressed = input?.consumePressed('Space') || false;
     if (spacePressed) player._spaceBuf = 0.14;
@@ -247,7 +250,7 @@ export function createPlayer(ctx) {
     // ---------- CLIMB ----------
     else if (state === 'climb') {
       const gx = -Math.sin(player.yaw), gz = -Math.cos(player.yaw);
-      const climbing = input?.isDown('KeyW');
+      const climbing = iz > 0.35; // keyboard W (1) or joystick pushed forward
       if (climbing && player.stamina > 0) {
         const g0 = heightAt(player.pos.x, player.pos.z);
         const ghAhead = heightAt(player.pos.x + gx * 0.8, player.pos.z + gz * 0.8);
@@ -518,7 +521,7 @@ export function createPlayer(ctx) {
     if (!cam) return;
     let yaw = player.cameraYaw;
     // Soft auto-follow while not pointer-locked and moving forward.
-    if (!ctx.input?.locked && player.state !== 'idle') {
+    if (!ctx.input?.locked && !ctx.input?.touchLook && player.state !== 'idle') {
       const ix = (ctx.input?.isDown('KeyD') ? 1 : 0) - (ctx.input?.isDown('KeyA') ? 1 : 0);
       const iz = (ctx.input?.isDown('KeyW') ? 1 : 0) - (ctx.input?.isDown('KeyS') ? 1 : 0);
       if (iz !== 0 && Math.abs(ix + iz) === 1) yaw = dampAngle(yaw, player.yaw, 2.0, dt);
