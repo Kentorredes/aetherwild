@@ -228,10 +228,11 @@ Controlled creature, measured in-engine (m/s, m, s):
 - **Tuning deviations from the plan text**:
   - `animate(t, { state, move, lean, pitch, land })` also takes `pitch`, damping the speed-change
     pitch toward a clamped target (run state only) rather than an instant tilt.
-  - The faint branch resets only `root.rotation.x` and the root scale; `root.position.y` is left
-    to the rigs. The non-faint wrapper restores `root.position.y` to its build-time base before
-    every rig update so landing compression on floating rigs (sprite, moth, colossus) cannot
-    drift downward.
+  - The faint branch resets `root.rotation.x` and the root scale; `root.position.y`, roll and
+    pitch are handled by the wrapper's reset before each rig update (see the final-review fix on
+    faint lean below), so landing compression on floating rigs (sprite, moth, colossus) cannot
+    drift downward and a leaning creature cannot stay banked after fainting. Rigs keep their own
+    faint root pose (e.g. the beast's `position.y = -0.1`) because they write it after the reset.
   - `moveToward` turns yaw toward the creature's actual velocity direction (not the desired
     target direction) at `H.turn`, so momentum reads as a turning arc; the alert facing snap
     clears the previous yaw so the instant snap does not flash a one-frame bank.
@@ -244,7 +245,8 @@ Controlled creature, measured in-engine (m/s, m, s):
     springing back to exactly the species scale within 40 frames.
   - Footstep cadence is `H.stepInterval × clamp(runSpeed / speed, 0.6, 1.3)` (0.32 s at Cindercub
     run speed, 0.205 s at sprint), so sprint steps come faster than run steps.
-- **Final review fixes (fresh-context review after the first docs commit)**:
+- **Final review fixes (fresh-context review after the first docs commit; commit `1571568`,
+  probe 64 → 71 checks, follow-up review approved)**:
   - *Faint kept the last bank.* The pre-update reset of `root.rotation.z` / `root.position.y` in
     `creatureModel.js` was skipped for `state === 'faint'`, and the rigs that never write
     `root.rotation.z` themselves (beast, sprite, fox, jack, moth, colossus) kept their last
