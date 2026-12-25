@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { heightAt, slopeAt, waterDepthAt, clampToPlayArea, regionAt } from '../engine/terrain.js';
 import { WATER_LEVEL, SPAWN } from '../data/regions.js';
 import { canGlide, shouldSwimRespawn, staminaTick, STAMINA, DODGE, SWIM_DEPTH } from './traversal.js';
+import { handlingFor, jumpVelocity, sprintSpeed, glideTurn } from './handling.js';
 import { buildCreatureModel, disposeCreatureModel } from './creatureModel.js';
 import { damp, dampAngle, clamp, angleDelta } from '../engine/math.js';
 
@@ -51,6 +52,12 @@ export function createPlayer(ctx) {
     _shiftDownAt: -10,
     _stepTimer: 0,
     _safeTimer: 0,
+    _squash: 0,
+    _lean: 0,
+    _pitch: 0,
+    _yawRate: 0,
+    _yawPrev: null,
+    _prevSpeed: 0,
     _snapCamera: true,
     _gliding: false,
     _fov: 62,
@@ -94,6 +101,8 @@ export function createPlayer(ctx) {
     if (player.state === 'ground') player.pos.y = heightAt(player.pos.x, player.pos.z);
     player._coyote = 0;
     player._snapCamera = true;
+    player._squash = 0; player._lean = 0; player._pitch = 0; player._yawRate = 0; player._prevSpeed = 0;
+    player._yawPrev = player.yaw;
     if (depth <= 0.2 && slopeAt(px, pz) < 0.5) player.safePos = { x: player.pos.x, z: player.pos.z };
     player._checkRegion();
   };
@@ -205,10 +214,10 @@ export function createPlayer(ctx) {
     else player._spaceBuf = Math.max(0, player._spaceBuf - dt);
 
     const active = player.activeCreatureRef || player.activeCreature();
-    const creatureSpeed = active?.speed ?? 6.5;
+    const H = handlingFor(active?.speciesId);
     const buffed = active && active.speedBuffUntil > (ctx.now || 0) ? 1.25 : 1;
     const lockFactor = player.isLocked() ? 0.3 : 1;
-    const baseSpeed = 6.5 * (creatureSpeed / 6.5) * buffed * lockFactor;
+    const runSpeed = (active?.speed ?? 6.5) * buffed * lockFactor;
 
     let drain = 0;
     let grounded = player.state === 'ground';
@@ -218,7 +227,7 @@ export function createPlayer(ctx) {
     if (state === 'dodge') {
       const remain = Math.max(0, player.dodgeUntil - now);
       const k = remain / DODGE.duration;
-      const sp = DODGE.speed * (0.55 + 0.45 * k);
+      const sp = H.dodgeSpeed * (0.55 + 0.45 * k);
       player.pos.x += player.dodgeDir.x * sp * dt;
       player.pos.z += player.dodgeDir.z * sp * dt;
       clampToPlayArea(player.pos);
@@ -238,7 +247,7 @@ export function createPlayer(ctx) {
         const g0 = heightAt(player.pos.x, player.pos.z);
         const ghAhead = heightAt(player.pos.x + gx * 0.8, player.pos.z + gz * 0.8);
         const gGrad = Math.max(0.4, (ghAhead - g0) / 0.8);
-        const along = 3.0 / Math.sqrt(1 + gGrad * gGrad);
+        const along = H.climbSpeed / Math.sqrt(1 + gGrad * gGrad);
         player.pos.x += gx * along * dt;
         player.pos.z += gz * along * dt;
         drain = STAMINA.climb;
@@ -266,11 +275,11 @@ export function createPlayer(ctx) {
     // ---------- GLIDE ----------
     else if (state === 'glide') {
       drain = STAMINA.glide;
-      if (moving) player.yaw = dampAngle(player.yaw, Math.atan2(-dirX, -dirZ), 2.6, dt);
+      if (moving) player.yaw = dampAngle(player.yaw, Math.atan2(-dirX, -dirZ), glideTurn(H), dt);
       const gx = -Math.sin(player.yaw), gz = -Math.cos(player.yaw);
-      player.vel.x = damp(player.vel.x, gx * 9, 3.2, dt);
-      player.vel.z = damp(player.vel.z, gz * 9, 3.2, dt);
-      player.vel.y = damp(player.vel.y, -2.4, 5, dt);
+      player.vel.x = damp(player.vel.x, gx * H.glideSpeed, 3.2, dt);
+      player.vel.z = damp(player.vel.z, gz * H.glideSpeed, 3.2, dt);
+      player.vel.y = damp(player.vel.y, -H.glideSink, 5, dt);
       player.pos.x += player.vel.x * dt;
       player.pos.z += player.vel.z * dt;
       player.pos.y += player.vel.y * dt;
@@ -278,6 +287,7 @@ export function createPlayer(ctx) {
       const gh = heightAt(player.pos.x, player.pos.z);
       if (player.pos.y <= gh) {
         player.pos.y = gh; player.vel.set(0, 0, 0); state = 'ground';
+        player._squash = Math.max(player._squash, 0.35);
         ctx.audio?.playSfx('land');
       } else if (waterDepthAt(player.pos.x, player.pos.z) > SWIM_DEPTH && player.pos.y <= WATER_LEVEL - 0.4) {
         state = 'swim';
@@ -300,7 +310,7 @@ export function createPlayer(ctx) {
         player.vel.set(0, 0, 0);
       } else {
         if (moving) {
-          const sp = 3.5 * lockFactor;
+          const sp = H.swimSpeed * lockFactor;
           player.vel.x = damp(player.vel.x, dirX * sp, 6, dt);
           player.vel.z = damp(player.vel.z, dirZ * sp, 6, dt);
           player.yaw = dampAngle(player.yaw, Math.atan2(-dirX, -dirZ), 10, dt);
@@ -323,8 +333,8 @@ export function createPlayer(ctx) {
     else {
       grounded = state === 'ground';
       const wantSprint = shiftHeld && moving && grounded && player.stamina > 0 && now - player._shiftDownAt > 0.09;
-      let speed = baseSpeed;
-      if (wantSprint) { speed = 10 * buffed * lockFactor; drain = STAMINA.sprint; }
+      let speed = runSpeed;
+      if (wantSprint) { speed = sprintSpeed(active?.speed ?? 6.5, H) * buffed * lockFactor; drain = STAMINA.sprint; }
       if (!grounded) speed *= 0.82;
 
       let tx = moving ? dirX * speed : 0;
@@ -352,14 +362,15 @@ export function createPlayer(ctx) {
       }
 
       if (state !== 'climb') {
-        player.vel.x = damp(player.vel.x, tx, grounded ? 12 : 4, dt);
-        player.vel.z = damp(player.vel.z, tz, grounded ? 12 : 4, dt);
+        const gLambda = moving ? H.accel : H.brake;
+        player.vel.x = damp(player.vel.x, tx, grounded ? gLambda : H.airControl, dt);
+        player.vel.z = damp(player.vel.z, tz, grounded ? gLambda : H.airControl, dt);
         player.pos.x += player.vel.x * dt;
         player.pos.z += player.vel.z * dt;
         clampToPlayArea(player.pos);
         ctx.props?.resolveCollisions(player.pos, 0.5);
 
-        if (moving) player.yaw = dampAngle(player.yaw, Math.atan2(-dirX, -dirZ), 11, dt);
+        if (moving) player.yaw = dampAngle(player.yaw, Math.atan2(-dirX, -dirZ), grounded ? H.turn : H.turn * 0.6, dt);
 
         const gh = heightAt(player.pos.x, player.pos.z);
         if (grounded) {
@@ -369,7 +380,7 @@ export function createPlayer(ctx) {
 
         if (grounded) {
           if (player._spaceBuf > 0) {
-            player.vel.y = 8.9; // v^2 / (2 * 22) = 1.8 m jump height (spec)
+            player.vel.y = jumpVelocity(H); // reaches H.jumpPeak under H.gravity (Cindercub: 1.8 m at 22)
 
             grounded = false; state = 'air'; player._spaceBuf = 0; player._coyote = 0;
             ctx.audio?.playSfx('jump');
@@ -378,10 +389,10 @@ export function createPlayer(ctx) {
           if (state !== 'air') state = 'air';
           player._coyote = Math.max(0, player._coyote - dt);
           if (player._spaceBuf > 0 && player._coyote > 0 && player.vel.y <= 0.1) {
-            player.vel.y = 8.9; player._spaceBuf = 0; player._coyote = 0;
+            player.vel.y = jumpVelocity(H); player._spaceBuf = 0; player._coyote = 0;
             ctx.audio?.playSfx('jump');
           } else {
-            player.vel.y -= 22 * dt;
+            player.vel.y -= H.gravity * dt;
           }
           player.pos.y += player.vel.y * dt;
           const gh2 = heightAt(player.pos.x, player.pos.z);
@@ -389,6 +400,7 @@ export function createPlayer(ctx) {
             const impact = -player.vel.y;
             player.pos.y = gh2; player.vel.y = 0; grounded = true; state = 'ground';
             player._coyote = 0.12;
+            player._squash = Math.max(player._squash, clamp((impact - 2.5) / 9, 0, 1));
             if (impact > 4) {
               ctx.audio?.playSfx('land');
               if (impact > 12) ctx.fx?.burst(player.pos, { color: '#e8dcc0', count: 6, speed: 2.5, size: 0.3, life: 0.35, gravity: 3, up: 0.1 });
@@ -452,7 +464,8 @@ export function createPlayer(ctx) {
       if (sp > 2) {
         player._stepTimer -= dt;
         if (player._stepTimer <= 0) {
-          player._stepTimer = drain === STAMINA.sprint ? 0.26 : 0.32;
+          const cadence = drain === STAMINA.sprint ? sprintSpeed(active?.speed ?? 6.5, H) * buffed * lockFactor : runSpeed;
+          player._stepTimer = H.stepInterval * clamp(cadence / Math.max(1, sp), 0.6, 1.3);
           ctx.audio?.playSfx('step', { sprint: drain === STAMINA.sprint });
         }
       }
@@ -461,19 +474,35 @@ export function createPlayer(ctx) {
     // ---------- Group + model animation ----------
     group.position.copy(player.pos);
     group.rotation.y = player.yaw;
+    const groundSp = Math.hypot(player.vel.x, player.vel.z);
     player._animT += dt * (state === 'dodge' ? 1.8 : drain === STAMINA.sprint ? 1.35 : 1);
+
+    // Motion coupling: yaw rate banks the body into turns, speed change pitches it, landings squash it.
+    const prevYaw = player._yawPrev ?? player.yaw;
+    player._yawPrev = player.yaw;
+    const yawRate = clamp(angleDelta(prevYaw, player.yaw) / dt, -H.turn * 1.5, H.turn * 1.5);
+    player._yawRate = damp(player._yawRate, yawRate, 10, dt);
+    player._squash = Math.max(0, player._squash - dt * 5);
+
     if (player.activeModel) {
       let astate = 'idle', move = 0;
       if (now < player.animOverrideUntil && player.animOverride) {
         astate = player.animOverride; move = astate === 'idle' ? 0 : 1;
-        if (astate === 'run') astate = 'run';
       } else if (state === 'glide') { astate = 'glide'; move = 1; }
       else if (state === 'climb') { astate = 'climb'; move = 1; }
       else if (state === 'swim') { astate = 'swim'; move = 1; }
       else if (state === 'air') { astate = 'glide'; move = 0.5; }
-      else if (state === 'dodge' || (moving && state === 'ground')) { astate = 'run'; move = 1; }
+      else if (state === 'dodge') { astate = 'run'; move = 1.4; }
+      else if (state === 'ground' && groundSp > 0.25) { astate = 'run'; move = clamp(groundSp / Math.max(0.1, runSpeed), 0, 1.6); }
       if (state === 'climb' && now >= player.animOverrideUntil) astate = 'climb';
-      player.activeModel.animate(player._animT, { state: astate, move });
+
+      const turning = astate === 'run' || astate === 'glide';
+      player._lean = turning ? clamp(player._yawRate * 0.035, -0.26, 0.26) : 0;
+      const pitchTarget = astate === 'run' ? clamp(((groundSp - player._prevSpeed) / dt) * 0.01, -0.08, 0.1) : 0;
+      player._pitch = damp(player._pitch, pitchTarget, 8, dt);
+      player._prevSpeed = groundSp;
+
+      player.activeModel.animate(player._animT, { state: astate, move, lean: player._lean, pitch: player._pitch, land: player._squash });
     }
 
     player.updateCamera(dt);
