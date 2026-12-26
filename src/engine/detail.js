@@ -1,159 +1,30 @@
-// Procedural painted-surface layer. One seamless RGBA noise tile (periodic value-noise fbm,
-// 128x128) sampled in world space: planar XZ for the terrain, triplanar for props. Materials
-// opt in with injectSurfaceDetail(); it wraps any existing onBeforeCompile (e.g. wind sway),
-// adds no draw calls and no per-material textures.
-import * as THREE from 'three';
-import { mulberry32, clamp } from './math.js';
+// Procedural surface-detail material engine. Wraps MeshStandardMaterials with generated surface
+// sets from textures.js: samples height (R), roughness (G), pattern (B) and mask (A) in world /
+// object space, modulates albedo and roughness, and perturbs the shading normal from the height
+// gradient (triplanar for props, planar world-XZ for terrain). Composes with any existing
+// onBeforeCompile (wind sway, up-facing normals) and adds no draw calls.
+import { getSurface } from './textures.js';
 
-const TEX_SIZE = 128;
-let _tex = null;
-
-function buildTile() {
-  const size = TEX_SIZE;
-  const data = new Uint8Array(size * size * 4);
-  const lattices = new Map();
-  function lattice(period, seed) {
-    const key = period * 1000 + seed;
-    let l = lattices.get(key);
-    if (!l) {
-      const rng = mulberry32(seed * 7919 + period);
-      l = new Float32Array(period * period);
-      for (let i = 0; i < l.length; i++) l[i] = rng();
-      lattices.set(key, l);
-    }
-    return l;
-  }
-  function sample(period, seed, u, v) {
-    const l = lattice(period, seed);
-    const x = u * period;
-    const y = v * period;
-    const xi = Math.floor(x);
-    const yi = Math.floor(y);
-    const fx = x - xi;
-    const fy = y - yi;
-    const sx = fx * fx * (3 - 2 * fx);
-    const sy = fy * fy * (3 - 2 * fy);
-    const x0 = ((xi % period) + period) % period;
-    const x1 = (x0 + 1) % period;
-    const y0 = ((yi % period) + period) % period;
-    const y1 = (y0 + 1) % period;
-    const a = l[y0 * period + x0];
-    const b = l[y0 * period + x1];
-    const c = l[y1 * period + x0];
-    const d = l[y1 * period + x1];
-    const top = a + (b - a) * sx;
-    return top + (c + (d - c) * sx - top) * sy;
-  }
-  function fbm(u, v, period, octaves, seed, contrast) {
-    let sum = 0;
-    let amp = 0.5;
-    let norm = 0;
-    let p = period;
-    for (let o = 0; o < octaves; o++) {
-      sum += sample(p, seed + o * 13, u, v) * amp;
-      norm += amp;
-      amp *= 0.5;
-      p *= 2;
-    }
-    return clamp(0.5 + ((sum / norm) - 0.5) * contrast, 0, 1);
-  }
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      const i = (y * size + x) * 4;
-      data[i] = Math.round(fbm(u, v, 4, 4, 11, 1.6) * 255); // R macro drift
-      data[i + 1] = Math.round(fbm(u, v, 8, 3, 29, 1.7) * 255); // G mid mottle / streaks
-      data[i + 2] = Math.round(fbm(u, v, 32, 2, 47, 1.5) * 255); // B fine grain
-      data[i + 3] = Math.round(fbm(u, v, 6, 3, 61, 1.7) * 255); // A uncorrelated mid
-    }
-  }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-export function getDetailTexture() {
-  if (!_tex) _tex = buildTile();
-  return _tex;
-}
-
-const VERT_DECL = 'varying vec3 vAwWorld;\nvarying vec3 vAwWorldNormal;\n';
-const FRAG_DECL = 'uniform sampler2D uAwDetail;\nvarying vec3 vAwWorld;\nvarying vec3 vAwWorldNormal;\n';
-
-const TRIPLANAR = `
-  vec3 awN = normalize( vAwWorldNormal );
-  vec3 awW = pow( abs( awN ), vec3( 4.0 ) );
-  awW /= ( awW.x + awW.y + awW.z );
-  vec3 awP = vAwWorld;
-`;
-
-// Each mode multiplies diffuseColor and sets awRough (roughness offset, clamped later).
-const MODES = {
-  terrain: `
-  vec2 awQ = vAwWorld.xz;
-  float awMacro = texture2D( uAwDetail, awQ * 0.011 ).r;
-  float awMid = texture2D( uAwDetail, awQ * 0.043 ).g;
-  float awFine = texture2D( uAwDetail, awQ * 0.17 ).b;
-  float awPatch = texture2D( uAwDetail, awQ * 0.071 ).a;
-  float awK = 0.84 + 0.18 * awMacro + 0.16 * ( awMid - 0.5 ) + 0.13 * ( awFine - 0.5 ) + 0.09 * ( awPatch - 0.5 );
-  diffuseColor.rgb *= vec3( awK * ( 0.985 + 0.06 * awPatch ), awK, awK * ( 1.0 - 0.05 * awPatch ) );
-  awRough = 0.07 * ( awMid - 0.5 ) + 0.06 * ( awFine - 0.5 );
-  `,
-  bark: `
-  ${TRIPLANAR}
-  float awSx = texture2D( uAwDetail, vec2( awP.z * 0.9, awP.y * 0.16 ) ).g;
-  float awSz = texture2D( uAwDetail, vec2( awP.x * 0.9, awP.y * 0.16 ) ).g;
-  float awSy = texture2D( uAwDetail, awP.xz * 0.8 ).g;
-  float awBark = awSx * awW.x + awSz * awW.z + awSy * awW.y;
-  float awGrain = texture2D( uAwDetail, awP.xz * 1.6 + awP.y * 0.55 ).b;
-  diffuseColor.rgb *= 0.74 + 0.52 * awBark + 0.10 * ( awGrain - 0.5 );
-  awRough = 0.08 * ( awBark - 0.5 );
-  `,
-  leaf: `
-  ${TRIPLANAR}
-  float awLx = texture2D( uAwDetail, awP.zy * 0.23 ).g;
-  float awLy = texture2D( uAwDetail, awP.xz * 0.23 ).g;
-  float awLz = texture2D( uAwDetail, awP.xy * 0.23 ).g;
-  float awLeaf = awLx * awW.x + awLy * awW.y + awLz * awW.z;
-  float awFine = texture2D( uAwDetail, awP.xz * 0.9 + awP.y * 0.37 ).b;
-  float awK = 0.80 + 0.40 * awLeaf + 0.12 * ( awFine - 0.5 );
-  diffuseColor.rgb *= vec3( awK * 0.98, awK, awK * 0.94 );
-  awRough = 0.06 * ( awLeaf - 0.5 );
-  `,
-  rock: `
-  ${TRIPLANAR}
-  float awSx = texture2D( uAwDetail, vec2( awP.z * 0.21, awP.y * 0.72 ) ).g;
-  float awSz = texture2D( uAwDetail, vec2( awP.x * 0.21, awP.y * 0.72 ) ).g;
-  float awSy = texture2D( uAwDetail, awP.xz * 0.27 ).g;
-  float awStrata = awSx * awW.x + awSz * awW.z + awSy * awW.y;
-  float awSpeck = texture2D( uAwDetail, awP.xz * 1.1 + awP.y * 0.9 ).b;
-  diffuseColor.rgb *= 0.80 + 0.40 * awStrata + 0.14 * ( awSpeck - 0.5 );
-  awRough = 0.08 * ( awSpeck - 0.5 );
-  `,
-  ruin: `
-  ${TRIPLANAR}
-  float awSx = texture2D( uAwDetail, vec2( awP.z * 0.5, awP.y * 0.12 ) ).a;
-  float awSz = texture2D( uAwDetail, vec2( awP.x * 0.5, awP.y * 0.12 ) ).a;
-  float awSy = texture2D( uAwDetail, awP.xz * 0.45 ).a;
-  float awStreak = awSx * awW.x + awSz * awW.z + awSy * awW.y;
-  float awFine = texture2D( uAwDetail, awP.xz * 1.4 + awP.y * 0.8 ).b;
-  diffuseColor.rgb *= 0.82 + 0.34 * awStreak + 0.12 * ( awFine - 0.5 );
-  awRough = 0.06 * ( awStreak - 0.5 );
-  `,
+const CANONICAL = { ruin: 'stone' };
+const MODE_SURFACE = {
+  terrain: 'grass',
+  bark: 'bark',
+  leaf: 'leaf',
+  rock: 'rock',
+  stone: 'stone',
+  wood: 'wood',
+  metal: 'metal',
 };
 
-function applyDetail(shader, mode, tex) {
-  shader.uniforms.uAwDetail = { value: tex };
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
-    .replace('#include <project_vertex>', `
+const VERT_DECL = `varying vec3 vAwWorld;
+varying vec3 vAwWorldNormal;
+varying vec3 vAwObjPos;
+varying vec3 vAwObjNormal;
+`;
+
+const VERT_BODY = `
+    vAwObjPos = transformed;
+    vAwObjNormal = objectNormal;
     vec4 awWp = vec4( transformed, 1.0 );
     #ifdef USE_INSTANCING
       awWp = instanceMatrix * awWp;
@@ -165,26 +36,213 @@ function applyDetail(shader, mode, tex) {
       awWn = mat3( instanceMatrix ) * awWn;
     #endif
     vAwWorldNormal = normalize( mat3( modelMatrix ) * awWn );
-    #include <project_vertex>`);
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${FRAG_DECL}`)
-    .replace('#include <color_fragment>', `#include <color_fragment>\nfloat awRough = 0.0;\n${MODES[mode]}`)
-    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor + awRough, 0.0, 1.0 );');
+    #include <project_vertex>`;
+
+const FRAG_DECL = `uniform sampler2D uAwSurf;
+varying vec3 vAwWorld;
+varying vec3 vAwWorldNormal;
+varying vec3 vAwObjPos;
+varying vec3 vAwObjNormal;
+
+vec3 awTriWeights( vec3 n ) {
+  vec3 w = pow( abs( n ), vec3( 4.0 ) );
+  return w / max( w.x + w.y + w.z, 1e-4 );
+}
+vec4 awTriSample( vec3 p, vec3 w ) {
+  vec4 sx = texture2D( uAwSurf, p.zy );
+  vec4 sy = texture2D( uAwSurf, p.xz );
+  vec4 sz = texture2D( uAwSurf, p.xy );
+  return sx * w.x + sy * w.y + sz * w.z;
+}
+vec3 awTriGrad( vec3 p, vec3 w, float eps ) {
+  vec2 ux = p.zy;
+  float hx = texture2D( uAwSurf, ux ).r;
+  float hxz = texture2D( uAwSurf, ux + vec2( eps, 0.0 ) ).r - hx;
+  float hxy = texture2D( uAwSurf, ux + vec2( 0.0, eps ) ).r - hx;
+  vec2 uy = p.xz;
+  float hy = texture2D( uAwSurf, uy ).r;
+  float hyx = texture2D( uAwSurf, uy + vec2( eps, 0.0 ) ).r - hy;
+  float hyz = texture2D( uAwSurf, uy + vec2( 0.0, eps ) ).r - hy;
+  vec2 uz = p.xy;
+  float hz = texture2D( uAwSurf, uz ).r;
+  float hzx = texture2D( uAwSurf, uz + vec2( eps, 0.0 ) ).r - hz;
+  float hzy = texture2D( uAwSurf, uz + vec2( 0.0, eps ) ).r - hz;
+  return w.x * vec3( 0.0, hxy, hxz ) + w.y * vec3( hyx, 0.0, hyz ) + w.z * vec3( hzx, hzy, 0.0 );
+}
+vec3 awPlanarGrad( vec2 q, float eps ) {
+  float h0 = texture2D( uAwSurf, q ).r;
+  float hx = texture2D( uAwSurf, q + vec2( eps, 0.0 ) ).r;
+  float hz = texture2D( uAwSurf, q + vec2( 0.0, eps ) ).r;
+  return vec3( hx - h0, 0.0, hz - h0 );
+}
+`;
+
+const f = (v) => v.toFixed(4);
+
+/** Mode body: runs after color_fragment with awN (world normal), awNw, awRough in scope. */
+function triplanarBody(mode, { scale, strength, tint }) {
+  const s = f(scale);
+  switch (mode) {
+    case 'bark':
+      return `
+  {
+    vec3 awW = awTriWeights( awN );
+    vec3 awP = vAwWorld * ( ${s} * 0.62 );
+    vec4 awS = awTriSample( awP, awW );
+    vec3 awG = awTriGrad( awP, awW, 0.012 );
+    float awFine = awTriSample( awP * 2.7 + vec3( 0.31, 0.17, 0.53 ), awW ).b;
+    float awK = mix( 0.62, 1.22, awS.r ) * ( 0.92 + 0.16 * awFine );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( awK * ( 0.95 + 0.12 * awS.b ), awK, awK * ( 0.92 + 0.10 * awS.b ) ), ${f(tint)} );
+    awRough += ( 0.5 - awS.r ) * 0.22;
+    awNw = normalize( awN - awG * ${f(strength * 5.5)} );
+  }`;
+    case 'leaf':
+      return `
+  {
+    vec3 awW = awTriWeights( awN );
+    vec3 awP = vAwWorld * ( ${s} * 0.42 );
+    vec4 awS = awTriSample( awP, awW );
+    vec3 awG = awTriGrad( awP, awW, 0.016 );
+    float awFine = awTriSample( awP * 2.9 + vec3( 0.37, 0.11, 0.71 ), awW ).b;
+    float awK = mix( 0.68, 1.25, awS.r ) * ( 0.92 + 0.16 * awFine );
+    vec3 awCol = awK * mix( vec3( 0.93, 1.0, 0.90 ), vec3( 1.06, 1.08, 0.94 ), awS.a );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), awCol, ${f(tint)} );
+    awRough += ( 0.5 - awS.r ) * 0.25;
+    awNw = normalize( awN - awG * ${f(strength * 3.4)} );
+  }`;
+    case 'rock':
+      return `
+  {
+    vec3 awW = awTriWeights( awN );
+    vec3 awP = vAwWorld * ( ${s} * 0.36 );
+    vec4 awS = awTriSample( awP, awW );
+    vec3 awG = awTriGrad( awP, awW, 0.014 );
+    float awFine = awTriSample( awP * 3.1 + vec3( 0.13, 0.47, 0.29 ), awW ).b;
+    float awK = mix( 0.66, 1.20, awS.r ) * ( 0.88 + 0.24 * awFine );
+    awK *= 1.0 - 0.42 * awS.a;
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( awK, awK * 0.985, awK * 0.955 ), ${f(tint)} );
+    awRough += ( 0.5 - awFine ) * 0.22;
+    awNw = normalize( awN - awG * ${f(strength * 6.0)} );
+  }`;
+    case 'stone':
+      return `
+  {
+    vec3 awW = awTriWeights( awN );
+    vec3 awP = vAwWorld * ( ${s} * 0.34 );
+    vec4 awS = awTriSample( awP, awW );
+    vec3 awG = awTriGrad( awP, awW, 0.013 );
+    float awFine = awTriSample( awP * 3.3 + vec3( 0.41, 0.23, 0.59 ), awW ).b;
+    float awK = mix( 0.72, 1.16, awS.r ) * ( 0.90 + 0.20 * awFine );
+    awK *= 1.0 - 0.38 * smoothstep( 0.25, 0.75, awS.a ) * ( 1.0 - smoothstep( 0.62, 0.9, awS.a ) );
+    vec3 awBase = diffuseColor.rgb * awK;
+    float awMoss = smoothstep( 0.62, 0.88, awS.a ) * smoothstep( 0.15, 0.8, awN.y );
+    vec3 awMossCol = awBase * vec3( 0.52, 0.78, 0.36 );
+    diffuseColor.rgb = mix( diffuseColor.rgb, mix( awBase, awMossCol, awMoss * ${f(tint)} ), ${f(tint)} );
+    awRough += ( 0.5 - awFine ) * 0.2;
+    awNw = normalize( awN - awG * ${f(strength * 4.6)} );
+  }`;
+    case 'wood':
+      return `
+  {
+    vec3 awW = awTriWeights( awN );
+    vec3 awP = vAwWorld * ( ${s} * 1.05 );
+    vec4 awS = awTriSample( awP, awW );
+    vec3 awG = awTriGrad( awP, awW, 0.018 );
+    float awFine = awTriSample( awP * 2.7 + vec3( 0.19, 0.61, 0.43 ), awW ).b;
+    float awK = mix( 0.74, 1.16, awS.r ) * ( 0.90 + 0.20 * awFine );
+    awK *= 1.0 - 0.28 * smoothstep( 0.55, 0.92, awS.a );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( awK * 1.02, awK * 0.98, awK * 0.94 ), ${f(tint)} );
+    awRough += ( 0.5 - awFine ) * 0.18;
+    awNw = normalize( awN - awG * ${f(strength * 2.2)} );
+  }`;
+    case 'metal':
+      return `
+  {
+    vec3 awW = awTriWeights( awN );
+    vec3 awP = vAwWorld * ( ${s} * 1.5 );
+    vec4 awS = awTriSample( awP, awW );
+    vec3 awG = awTriGrad( awP, awW, 0.02 );
+    float awK = 0.86 + 0.24 * awS.r + 0.14 * ( awS.b - 0.5 );
+    awK *= 1.0 - 0.22 * smoothstep( 0.5, 0.9, awS.a );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( awK ), ${f(tint)} );
+    awRough += ( awS.b - 0.5 ) * 0.22;
+    awNw = normalize( awN - awG * ${f(strength * 0.8)} );
+  }`;
+    default:
+      return '';
+  }
 }
 
-/** Adds world-space surface detail to a MeshStandardMaterial (mode: terrain|bark|leaf|rock|ruin).
- *  Composes with an existing onBeforeCompile and keeps a distinct program cache key per mode. */
-export function injectSurfaceDetail(material, mode) {
-  if (!MODES[mode]) throw new Error(`unknown detail mode: ${mode}`);
-  const tex = getDetailTexture();
+/** Terrain fallback body (planar world-XZ grass modulation) until terrain layers arrive. */
+function terrainBody({ scale, strength, tint }) {
+  const s = f(scale);
+  return `
+  {
+    vec2 awQ = vAwWorld.xz * ( ${s} * 0.30 );
+    vec4 awS = texture2D( uAwSurf, awQ );
+    vec4 awS2 = texture2D( uAwSurf, awQ * 3.7 + vec2( 0.31, 0.57 ) );
+    float awK = mix( 0.80, 1.18, awS.r ) * ( 0.90 + 0.20 * awS2.b );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( awK * ( 0.96 + 0.08 * awS.b ), awK, awK * ( 0.94 + 0.06 * awS.b ) ), ${f(tint)} );
+    awRough += ( 0.5 - awS.r ) * 0.2;
+    vec3 awG = awPlanarGrad( vAwWorld.xz * ( ${s} * 1.11 ), 0.003 );
+    awNw = normalize( awN - awG * ${f(strength * 4.0)} );
+  }`;
+}
+
+function buildMode(mode, opts) {
+  if (mode === 'terrain') return terrainBody(opts);
+  return triplanarBody(mode, opts);
+}
+
+function applyDetail(shader, mode, body, surfName) {
+  shader.uniforms.uAwSurf = { value: getSurface(surfName) };
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
+    .replace('#include <project_vertex>', VERT_BODY);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\n${FRAG_DECL}`)
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>\nfloat awRough = 0.0;\nvec3 awN = normalize( vAwWorldNormal );\nvec3 awNw = awN;\n${body}`,
+    )
+    .replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+  #ifdef DOUBLE_SIDED
+    awNw *= ( gl_FrontFacing ? 1.0 : -1.0 );
+  #endif
+  normal = normalize( ( viewMatrix * vec4( awNw, 0.0 ) ).xyz );`,
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor + awRough, 0.0, 1.0 );',
+    );
+}
+
+/**
+ * Adds procedural surface detail to a MeshStandardMaterial.
+ * mode: 'terrain' | 'bark' | 'leaf' | 'rock' | 'stone' | 'wood' | 'metal' ('ruin' aliases 'stone').
+ * opts: { scale = 1, strength = 1, tint = 1 }.
+ * Composes with an existing onBeforeCompile and keeps a distinct program cache key per mode.
+ */
+export function injectSurfaceDetail(material, mode, opts = {}) {
+  const canonical = CANONICAL[mode] || mode;
+  if (!MODE_SURFACE[canonical]) throw new Error(`unknown detail mode: ${mode}`);
+  const options = {
+    scale: opts.scale ?? 1,
+    strength: opts.strength ?? 1,
+    tint: opts.tint ?? 1,
+  };
+  const body = buildMode(canonical, options);
+  const surfName = MODE_SURFACE[canonical];
   const prev = material.onBeforeCompile;
   const prevKey = material.customProgramCacheKey;
   material.onBeforeCompile = function onBeforeCompile(shader, renderer) {
     if (prev) prev.call(this, shader, renderer);
-    applyDetail(shader, mode, tex);
+    applyDetail(shader, canonical, body, surfName);
   };
   material.customProgramCacheKey = function customProgramCacheKey() {
-    return `${prevKey.call(this)}|aw-detail-${mode}`;
+    return `${prevKey.call(this)}|aw-surf-${canonical}`;
   };
   material.needsUpdate = true;
   return material;
