@@ -32,11 +32,25 @@ const CONTROLS = [
       [['Tab', 'Esc'], 'Party & Stable · Pause'],
     ],
   },
+  {
+    title: 'On a phone',
+    touch: true,
+    rows: [
+      [['Left drag'], 'Move'],
+      [['Right drag'], 'Look around'],
+      [['Attack', 'Jump', 'Dodge'], 'Bottom-right buttons'],
+      [['Sprint'], 'Tap to toggle'],
+      [['Prompt pill'], 'Interact · Capture'],
+      [['Party cards'], 'Tap to swap'],
+      [['Party', 'Pause'], 'Top-right buttons'],
+    ],
+  },
 ];
 
-function controlsBlock(cls = 'controls') {
-  return el('div', { class: cls },
-    ...CONTROLS.map((col) => el('div', { class: 'ctrl-col' },
+function controlsBlock(cls = 'controls', ctx = null) {
+  const cols = CONTROLS.filter((col) => !col.touch || ctx?.touch?.enabled);
+  return el('div', { class: `${cls}${cols.some((c) => c.touch) ? ' has-touch' : ''}` },
+    ...cols.map((col) => el('div', { class: `ctrl-col${col.touch ? ' ctrl-col-touch' : ''}` },
       el('div', { class: 'ctrl-title' }, col.title),
       ...col.rows.map(([keys, label]) => el('div', { class: 'ctrl-row' },
         el('span', { class: 'ctrl-keys' }, ...keys.map((k) => el('span', { class: 'keycap' }, k))),
@@ -84,13 +98,13 @@ export function createScreens(ctx) {
   // =====================================================================
   // TITLE
   // =====================================================================
-  const titleControls = controlsBlock('controls title-controls');
+  const titleControls = controlsBlock('controls title-controls', ctx);
   titleControls.style.display = 'none';
   const titleControlsBtn = el('button', { class: 'btn btn-quiet btn-lg', type: 'button', dataset: { action: 'controls' } },
     el('span', { html: svgIcon('key', 16) }), el('span', {}, 'Controls'));
   titleControlsBtn.addEventListener('click', () => {
     const open = titleControls.style.display === 'none';
-    titleControls.style.display = open ? 'block' : 'none';
+    titleControls.style.display = open ? '' : 'none'; // '' restores the .controls grid display
     titleControlsBtn.classList.toggle('is-open', open);
   });
 
@@ -469,7 +483,7 @@ export function createScreens(ctx) {
         el('p', { class: 'screen-sub' }, 'The wilds wait. Time stands still while this menu is open.'),
       ),
       el('div', { class: 'pause-actions' }, resumeBtn, muteBtn, titleBtn),
-      controlsBlock('controls pause-controls'),
+      controlsBlock('controls pause-controls', ctx),
     ),
   );
   screens.pause = pauseScreen;

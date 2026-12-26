@@ -111,9 +111,11 @@ ctx.ui = uiRoot;
 const labels = createWorldLabels(uiRoot, ctx);
 labels.toast = (text, opts) => ctx.hud?.toast?.(text, opts);
 ctx.labels = labels;
+// Touch is created first so the HUD/screens can read ctx.touch.enabled while building
+// (the phone controls column). Stacking is set by z-index in CSS, not DOM order.
+ctx.touch = createTouch(ctx);
 ctx.hud = createHud(ctx);
 screens = createScreens(ctx);
-ctx.touch = createTouch(ctx);
 
 const rosterMode = new URLSearchParams(location.search).has('roster');
 

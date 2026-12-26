@@ -14,6 +14,11 @@
 .hud[data-visible="true"] { opacity: 1; visibility: visible; }
 .hud button { pointer-events: none; }
 .hud[data-visible="true"] button { pointer-events: auto; }
+/* Clickable / tappable HUD surfaces: party cards (swap) and the interact pill. */
+.hud[data-visible="true"] .pc,
+.hud[data-visible="true"] .prompt-pill.show { pointer-events: auto; cursor: pointer; }
+.hud[data-visible="true"] .pc:active,
+.hud[data-visible="true"] .prompt-pill.show:active { filter: brightness(1.14); }
 
 /* =====================================================================
    Top-left: minimap + region chip

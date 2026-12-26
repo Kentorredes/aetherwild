@@ -171,6 +171,7 @@ try {
   await page.waitForTimeout(250);
 
   // ------------------------------------------------------------------ check 2 (desktop)
+  let desktopControlsText = null;
   {
     const dctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const dpage = await dctx.newPage();
@@ -187,6 +188,10 @@ try {
       touchLook: window.__aetherwild.input.touchLook,
     }));
     report('desktop: no touch layer, no html.touch', !d.htmlTouch && !d.ui && !d.rotate && !d.touchLook && !d.lookActive, JSON.stringify(d));
+    // Desktop controls help (compared against the phone column in check 21).
+    await dpage.evaluate(() => document.querySelector('[data-action="controls"]')?.click());
+    await dpage.waitForTimeout(120);
+    desktopControlsText = await dpage.evaluate(() => document.querySelector('.title-controls')?.textContent ?? '');
     await dctx.close();
   }
 
@@ -494,7 +499,156 @@ try {
       `portrait: mode=${port.mode} display=${port.display}; landscape: mode=${land.mode} display=${land.display}; resume=${back.mode}`);
   } catch (e) { report('portrait shows the rotate overlay and pauses play', false, 'threw: ' + e.message); }
 
-  // ------------------------------------------------------------------ check 16
+  // ------------------------------------------------------------------ check 17
+  try {
+    await reset();
+    await ev(() => { window.__sfx.length = 0; });
+    await tap('.act-skill');
+    await step(1 / 60);
+    const sk = await ev(() => {
+      const aw = window.__aetherwild;
+      aw.ctx.hud.update(1 / 60);
+      const a = aw.ctx.store.get().party[0];
+      return {
+        sfx: (window.__sfx || []).filter((x) => x === 'skill').length,
+        cooling: document.querySelector('.act-skill').classList.contains('cooling'),
+        cd: (aw.ctx.playerCombat.cooldowns.get(a.uid)?.skillUntil || 0) > aw.ctx.now,
+      };
+    });
+    await step(1.8);
+    await ev(() => {
+      const aw = window.__aetherwild;
+      const a = aw.ctx.store.get().party[0];
+      a.energy = a.maxEnergy;
+      aw.store.emit('energyChanged', { creature: a, energy: a.maxEnergy, max: a.maxEnergy });
+    });
+    await step(1 / 60);
+    await tap('.act-burst');
+    await step(1 / 60);
+    const bu = await ev(() => {
+      const aw = window.__aetherwild;
+      const a = aw.ctx.store.get().party[0];
+      return {
+        sfx: (window.__sfx || []).filter((x) => x === 'burst').length,
+        energy: a.energy, max: a.maxEnergy,
+      };
+    });
+    // Burst spends the energy bar (it refills slowly, so allow a step of regen).
+    report('skill and burst HUD buttons fire from touch', sk.sfx === 1 && sk.cooling && sk.cd && bu.sfx === 1 && bu.max > 0 && bu.energy < bu.max * 0.2,
+      `skill=${JSON.stringify(sk)} burst=${JSON.stringify(bu)}`);
+  } catch (e) { report('skill and burst HUD buttons fire from touch', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 18
+  try {
+    await reset();
+    await ev(() => { window.__aetherwild.teleportToBeacon('heartfield'); });
+    await step(2);
+    const pill = await ev(() => {
+      const aw = window.__aetherwild;
+      aw.ctx.hud.update(1 / 60);
+      const n = document.querySelector('.prompt-pill');
+      return {
+        show: n.classList.contains('show'),
+        interactive: n.classList.contains('interactive'),
+        role: n.getAttribute('role'),
+        text: n.textContent.trim(),
+        pe: getComputedStyle(n).pointerEvents,
+        mode: aw.snapshot().mode,
+      };
+    });
+    await page.waitForTimeout(260);
+    await tap('.prompt-pill');
+    await step(0.1);
+    const after = await ev(() => ({ mode: window.__aetherwild.snapshot().mode, screen: window.__aetherwild.ui().activeScreen() }));
+    await ev(() => window.__aetherwild.setMode('playing'));
+    await page.waitForTimeout(60);
+    const closed = await ev(() => window.__aetherwild.snapshot().mode);
+    const ok = pill.show && pill.interactive && pill.role === 'button' && pill.pe === 'auto' && pill.mode === 'playing'
+      && after.mode === 'travel' && after.screen === 'travel' && closed === 'playing';
+    report('prompt pill tap interacts (beacon rest)', ok, `pill=${JSON.stringify(pill)} after=${JSON.stringify(after)} closed=${closed}`);
+  } catch (e) { report('prompt pill tap interacts (beacon rest)', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 19
+  try {
+    await reset();
+    const cap = await ev(() => {
+      const aw = window.__aetherwild;
+      const p = aw.ctx.player;
+      aw.clearEnemies();
+      p.yaw = 0; p.cameraYaw = 0;
+      const pos = aw.snapshot().player;
+      aw.spawn('sparkit', { x: pos.x + 2, z: pos.z - 4, hpPct: 20, level: 3 });
+      aw.forceRoll(true);
+      const first = aw.tryCapture();
+      return { first, party: aw.snapshot().party.length };
+    });
+    await step(1.4);
+    await ev(() => window.__aetherwild.forceRoll(null));
+    await step(0.4);
+    const before = await ev(() => {
+      const aw = window.__aetherwild;
+      const nodes = [...document.querySelectorAll('.hud-party .pc')];
+      const b = nodes[1]?.getBoundingClientRect();
+      return {
+        party: aw.snapshot().party.length, active: aw.snapshot().activeIndex, cards: nodes.length,
+        pe: nodes[1] ? getComputedStyle(nodes[1]).pointerEvents : null,
+        role: nodes[1]?.getAttribute('role') ?? null,
+        pt: b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null,
+      };
+    });
+    if (before.pt) await tapAt(before.pt);
+    await step(2 / 60);
+    const after = await ev(() => ({ active: window.__aetherwild.snapshot().activeIndex, mode: window.__aetherwild.snapshot().mode }));
+    const ok = cap.first && cap.party === 1 && before.party === 2 && before.cards === 2 && before.active === 0
+      && before.pe === 'auto' && before.role === 'button' && before.pt && after.active === 1 && after.mode === 'playing';
+    report('party card tap swaps the active creature', ok, `capture=${JSON.stringify(cap)} before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
+  } catch (e) { report('party card tap swaps the active creature', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 20
+  try {
+    await reset();
+    const state = () => ev(() => ({
+      mode: window.__aetherwild.snapshot().mode,
+      screen: window.__aetherwild.ui().activeScreen(),
+      vis: document.querySelector('.touch-ui').dataset.visible,
+    }));
+    await tap('[data-touch="party"]');
+    await page.waitForTimeout(120);
+    const m1 = await state();
+    await tap('.party-close');
+    await page.waitForTimeout(120);
+    const m2 = await state();
+    await tap('[data-touch="pause"]');
+    await page.waitForTimeout(120);
+    const m3 = await state();
+    await tap('[data-action="resume"]');
+    await page.waitForTimeout(120);
+    const m4 = await state();
+    const ok = m1.mode === 'partyMenu' && m1.screen === 'party' && m1.vis === 'false'
+      && m2.mode === 'playing' && m2.vis === 'true'
+      && m3.mode === 'pause' && m3.screen === 'pause' && m3.vis === 'false'
+      && m4.mode === 'playing' && m4.screen === null && m4.vis === 'true';
+    report('party and pause buttons open their menus and resume returns', ok,
+      `party=${JSON.stringify(m1)} close=${JSON.stringify(m2)} pause=${JSON.stringify(m3)} resume=${JSON.stringify(m4)}`);
+  } catch (e) { report('party and pause buttons open their menus and resume returns', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 21
+  try {
+    await ev(() => window.__aetherwild.toTitle());
+    await page.waitForTimeout(300);
+    await tap('[data-action="controls"]');
+    await page.waitForTimeout(200);
+    const info = await ev(() => {
+      const n = document.querySelector('.title-controls');
+      const cs = n ? getComputedStyle(n) : null;
+      return { text: n?.textContent || '', shown: !!n && cs.display !== 'none' && n.getBoundingClientRect().height > 0 };
+    });
+    const hasPhone = info.text.includes('On a phone');
+    const ok = info.shown && hasPhone && desktopControlsText !== null && !desktopControlsText.includes('On a phone');
+    report('controls help shows the phone column on touch only', ok, `mobilePhone=${hasPhone} shown=${info.shown} desktopPhone=${desktopControlsText?.includes('On a phone') ?? null}`);
+  } catch (e) { report('controls help shows the phone column on touch only', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 22
   report('no page errors', errors.length === 0, errors.length ? errors.slice(0, 4).join(' | ') : 'none');
 } catch (e) {
   report('probe crashed', false, e.message);

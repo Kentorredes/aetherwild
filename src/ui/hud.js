@@ -63,10 +63,12 @@ export function createHud(ctx) {
 
   // ---------- Bottom centre: prompt + vitals ----------
   const promptText = el('span', { class: 'prompt-text' });
-  const promptPill = el('div', { class: 'prompt-pill' },
+  const promptPill = el('div', { class: 'prompt-pill interactive', role: 'button', tabindex: '0', 'aria-label': 'Interact' },
     el('span', { class: 'keycap prompt-key' }, 'F'),
     promptText,
   );
+  // Tapping the pill interacts exactly like pressing F while a prompt is showing.
+  promptPill.addEventListener('click', () => { if (promptStr) ctx.input?.tapVirtual?.('KeyF'); });
   const vitalsElIcon = el('div', { class: 'vitals-el' });
   const vitalsName = el('span', { class: 'vitals-name' });
   const vitalsLv = el('span', { class: 'vitals-lv' });
@@ -215,7 +217,7 @@ export function createHud(ctx) {
       const fill = el('i', { class: 'pc-hp-fill' });
       const elIcon = el('span', { class: 'pc-el', html: elementIcon(sp.element, 17) });
       const burstDot = el('span', { class: 'pc-burst', html: svgIcon('spark', 11) });
-      const node = el('div', { class: 'pc', dataset: { index: i, species: c.speciesId }, style: { '--el': col } },
+      const node = el('div', { class: 'pc', dataset: { index: i, species: c.speciesId }, style: { '--el': col }, role: 'button', tabindex: '0', 'aria-label': `Swap to ${sp.name}, Lv ${c.level}` },
         el('span', { class: 'pc-key keycap' }, String(i + 1)),
         el('div', { class: 'pc-el-wrap' }, elIcon, burstDot),
         el('div', { class: 'pc-main' },
@@ -226,6 +228,7 @@ export function createHud(ctx) {
           el('div', { class: 'pc-hp' }, fill),
         ),
       );
+      node.addEventListener('click', () => { if (i !== store.get().activeIndex) ctx.playerCombat?.trySwap(i); });
       partyRoot.appendChild(node);
       partyRefs.push({ node, fill, cache: {} });
     });
