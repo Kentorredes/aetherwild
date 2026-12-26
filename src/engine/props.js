@@ -5,8 +5,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { REGIONS, REGION_BY_ID, PLAY_RADIUS, SPAWN } from '../data/regions.js';
 import { heightAt, regionAt, slopeAt, waterDepthAt } from './terrain.js';
-import { mulberry32, TAU } from './math.js';
+import { mulberry32, TAU, clamp, fbm2 } from './math.js';
 import { injectSurfaceDetail } from './detail.js';
+import { smooth, displace, shade, mergeParts, starPlanes, taperedTrunk } from './meshKit.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -169,6 +170,157 @@ function crossedPlanes(w, h, upNormals = true) {
   return geo;
 }
 
+// ---------- smooth rebuilt tree geometry builders ----------
+const shadeBark = (geo, height) => shade(geo, (x, y, z, nx, ny, nz) => {
+  const t = clamp(y / height, 0, 1);
+  const k = 0.66 + 0.24 * t + 0.14 * (ny * 0.5 + 0.5) + 0.05 * Math.sin(y * 3.1 + x * 2.0);
+  return [k, k * 0.985, k * 0.955];
+});
+
+/** One displaced, smooth leaf mass of radius ~`radius`, centred on the origin. */
+function leafBlob(radius, detail, seed, squashY = 0.84) {
+  const geo = smooth(new THREE.IcosahedronGeometry(radius, detail));
+  displace(geo, (x, y, z) => {
+    const n = fbm2(x * 1.35 + seed * 1.7, z * 1.35 + y * 0.9 - seed, seed, 2);
+    const k = 0.22 * n;
+    return [x * k, y * k * 0.7, z * k];
+  });
+  geo.scale(1, squashY, 1);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Broadleaf canopy: one big smooth mass plus five smaller lobes merged into one geometry. */
+function makeCanopyGeo(rng) {
+  const parts = [];
+  const add = (radius, detail, x, y, z, seed) => {
+    const g = leafBlob(radius, detail, seed, 0.8 + rng() * 0.12);
+    g.translate(x, y, z);
+    parts.push(g);
+  };
+  add(1.5, 2, 0, 0.42, 0, 11);
+  const lobes = 5;
+  for (let i = 0; i < lobes; i++) {
+    const a = (i / lobes) * TAU + rng() * 0.6;
+    const d = 1.05 + rng() * 0.42;
+    const r = 0.86 + rng() * 0.34;
+    const y = -0.12 + rng() * 0.62 + (i === 0 ? 0.35 : 0) * (rng() > 0.5 ? 1 : -0.4);
+    add(r, 1, Math.cos(a) * d, y, Math.sin(a) * d, 21 + i * 7);
+  }
+  const merged = mergeParts(parts);
+  return shade(merged, (x, y, z, nx, ny, nz) => {
+    const up = ny * 0.5 + 0.5;
+    const hT = clamp((y + 0.9) / 2.9, 0, 1);
+    const k = 0.56 + 0.38 * up + 0.20 * hT;
+    return [k, k * 1.03, k * 0.93];
+  });
+}
+
+/** Tapered limb that starts at the origin and points up +Y. */
+function makeLimbGeo() {
+  const g = taperedTrunk({ height: 1.9, rBottom: 0.12, rTop: 0.04, radial: 6, rings: 4, flare: 0.15, bend: 0.22 });
+  return shadeBark(g, 1.9);
+}
+
+/** One drooping, irregular-rim pine tier. Rows run bottom (rim) to top (small ring) for outward normals. */
+function makePineTier({ radius, topY, rimY, radial = 10, rows = 4, seed = 1 }) {
+  const positions = new Float32Array(rows * radial * 3);
+  for (let r = 0; r < rows; r++) {
+    const u = 1 - r / (rows - 1); // 1 at the rim, 0 at the top
+    for (let c = 0; c < radial; c++) {
+      const a = (c / radial) * TAU;
+      const cap = 1 - u;
+      let rr = radius * (0.05 + 0.95 * Math.pow(cap, 0.85));
+      let y = topY + (rimY - topY) * Math.pow(cap, 0.7);
+      const w = cap * cap;
+      rr *= 1 + 0.16 * fbm2(Math.cos(a) * 1.3 + seed, Math.sin(a) * 1.3 - seed, seed, 2) * w;
+      y += 0.17 * fbm2(Math.sin(a) * 1.6 + seed * 0.7, Math.cos(a) * 1.6, seed + 5, 2) * w;
+      const i = (r * radial + c) * 3;
+      positions[i] = Math.cos(a) * rr;
+      positions[i + 1] = y;
+      positions[i + 2] = Math.sin(a) * rr;
+    }
+  }
+  const indices = [];
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < radial; c++) {
+      const a = r * radial + c;
+      const b = r * radial + ((c + 1) % radial);
+      const d = (r + 1) * radial + c;
+      const e = (r + 1) * radial + ((c + 1) % radial);
+      indices.push(a, d, b, b, d, e);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const PINE_THEMES = {
+  frost: { low: [0.20, 0.42, 0.46], mid: [0.46, 0.70, 0.72], top: [0.95, 0.98, 1.0] },
+  storm: { low: [0.16, 0.26, 0.35], mid: [0.26, 0.42, 0.48], top: [0.50, 0.66, 0.70] },
+};
+const PINE_TIERS = [
+  { radius: 1.42, topY: 2.80, rimY: 1.86 },
+  { radius: 1.25, topY: 3.62, rimY: 2.78 },
+  { radius: 1.06, topY: 4.42, rimY: 3.62 },
+  { radius: 0.88, topY: 5.18, rimY: 4.46 },
+  { radius: 0.70, topY: 5.88, rimY: 5.22 },
+  { radius: 0.48, topY: 6.58, rimY: 5.92 },
+];
+
+/** Pine foliage: six stacked drooping tiers merged into one shaded geometry. */
+function makePineGeo(theme, rng) {
+  const pal = PINE_THEMES[theme];
+  const parts = [];
+  const n = PINE_TIERS.length;
+  PINE_TIERS.forEach((tier, i) => {
+    const t = i / (n - 1);
+    const base = t < 0.5
+      ? pal.low.map((v, k) => v + (pal.mid[k] - v) * (t / 0.5))
+      : pal.mid.map((v, k) => v + (pal.top[k] - v) * ((t - 0.5) / 0.5));
+    const g = makePineTier({ ...tier, radial: 12, rows: 5, seed: 31 + i * 13 });
+    g.rotateY(rng() * TAU);
+    // Inner/upper parts catch the sun; the drooping rim is darker.
+    const p = g.attributes.position;
+    const cols = new Float32Array(p.count * 3);
+    for (let v = 0; v < p.count; v++) {
+      const y = p.getY(v);
+      const cap = clamp((y - tier.rimY) / Math.max(0.01, tier.topY - tier.rimY), 0, 1);
+      const k = 0.74 + 0.34 * cap + 0.08 * t;
+      cols[v * 3] = Math.min(1.15, base[0] * k);
+      cols[v * 3 + 1] = Math.min(1.15, base[1] * k);
+      cols[v * 3 + 2] = Math.min(1.15, base[2] * k);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.deleteAttribute('uv');
+    parts.push(g);
+  });
+  return mergeParts(parts);
+}
+
+/** Dead tree: gnarled leaning trunk plus three kinked limbs merged into one geometry. */
+function makeDeadGeo(rng) {
+  const trunk = shadeBark(taperedTrunk({ height: 3.5, rBottom: 0.42, rTop: 0.09, radial: 8, rings: 7, flare: 0.55, bend: 0.28 }), 3.5);
+  const parts = [trunk];
+  const limbs = [
+    { y: 1.75, tilt: 0.95, yaw: 0.4, len: 1.7 },
+    { y: 2.35, tilt: -1.0, yaw: 2.1, len: 1.55 },
+    { y: 2.9, tilt: 0.62, yaw: 4.0, len: 1.35 },
+  ];
+  for (const l of limbs) {
+    const g = taperedTrunk({ height: l.len, rBottom: 0.11, rTop: 0.025, radial: 6, rings: 4, flare: 0.1, bend: 0.34 });
+    shadeBark(g, l.len);
+    g.rotateZ(l.tilt);
+    g.rotateY(l.yaw + rng() * 0.3);
+    g.translate(0.05, l.y, 0);
+    parts.push(g);
+  }
+  return mergeParts(parts);
+}
+
 export function createProps(scene) {
   const colliders = [];
   const clearings = [
@@ -205,29 +357,26 @@ export function createProps(scene) {
   const broad = [];
   for (const reg of REGIONS) {
     const pal = reg.palette;
-    const specs = { heartfield: [34, '#4f9a3c', '#5fae45'], mirrormere: [20, '#3f8f5a', '#57a86c'], ruinhollow: [12, '#6f8a48', '#88a055'], stormreach: [5, '#5d7f6e', '#729888'], frostspine: [0], cindercrag: [0] }[reg.id];
+    const specs = { heartfield: [48, '#4f9a3c', '#5fae45'], mirrormere: [28, '#3f8f5a', '#57a86c'], ruinhollow: [18, '#6f8a48', '#88a055'], stormreach: [8, '#5d7f6e', '#729888'], frostspine: [0], cindercrag: [0] }[reg.id];
     for (const pt of scatterInRegion(reg.id, specs[0], { maxSlope: 0.36 })) {
       const scale = 0.85 + rng() * 0.6;
-      broad.push({ pt, scale, leaf: specs[1 + Math.floor(rng() * 2)], bark: tint('#5f4630', rng, 0.15), ry: rng() * TAU, pal });
+      broad.push({ pt, scale, leaf: specs[1 + Math.floor(rng() * 2)], bark: tint('#72573d', rng, 0.15), ry: rng() * TAU, pal });
     }
   }
   const trunkItems = [];
   const canopyItems = [];
-  const canopyItems2 = [];
-  const canopyItems3 = [];
   const branchItems = [];
   for (const t of broad) {
     const trunkH = 2.6 * t.scale;
     trunkItems.push({ x: t.pt.x, y: t.pt.y - 0.15, z: t.pt.z, sx: t.scale, sy: t.scale, sz: t.scale, ry: t.ry, color: t.bark });
     const cs = t.scale * (0.95 + rng() * 0.25);
-    canopyItems.push({ x: t.pt.x, y: t.pt.y + trunkH + 0.55 * t.scale, z: t.pt.z, sx: cs * 1.12, sy: cs * 0.82, sz: cs * 1.12, ry: t.ry, color: tint(t.leaf, rng, 0.1) });
-    canopyItems2.push({ x: t.pt.x + 0.55 * t.scale, y: t.pt.y + trunkH + 0.05 * t.scale, z: t.pt.z + 0.35 * t.scale, sx: cs * 0.66, sy: cs * 0.56, sz: cs * 0.66, ry: t.ry + 1.3, color: tint(t.leaf, rng, 0.14) });
-    canopyItems3.push({ x: t.pt.x - 0.52 * t.scale, y: t.pt.y + trunkH + 0.12 * t.scale, z: t.pt.z + 0.42 * t.scale, sx: cs * 0.56, sy: cs * 0.48, sz: cs * 0.56, ry: t.ry + 2.4, color: tint(t.leaf, rng, 0.17) });
-    // Two forked branch stubs under the canopy: tilted around Z, then yawed outward.
-    const baseY = t.pt.y + trunkH - 0.75 * t.scale;
-    for (const side of [-1, 1]) {
-      const yaw = t.ry + side * (0.95 + (rng() - 0.5) * 0.5);
-      const tilt = 0.78 + (rng() - 0.5) * 0.22;
+    canopyItems.push({ x: t.pt.x, y: t.pt.y + trunkH + 0.5 * t.scale, z: t.pt.z, sx: cs * 1.12, sy: cs * 0.95, sz: cs * 1.12, ry: t.ry, color: tint(t.leaf, rng, 0.1) });
+    // Three real limbs under the canopy: tilted around Z, then yawed outward.
+    const baseY = t.pt.y + trunkH - 0.8 * t.scale;
+    const limbs = [-1, 1, 2];
+    for (const side of limbs) {
+      const yaw = t.ry + side * (0.95 + (rng() - 0.5) * 0.5) + (side === 2 ? Math.PI : 0);
+      const tilt = side === 2 ? 0.62 : 0.84 + (rng() - 0.5) * 0.22;
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, tilt, 'YXZ'));
       branchItems.push({ x: t.pt.x, y: baseY, z: t.pt.z, sx: t.scale, sy: t.scale * (0.8 + rng() * 0.3), sz: t.scale, q, color: t.bark });
     }
@@ -237,30 +386,29 @@ export function createProps(scene) {
   // ---------- Pines (Frostspine, Stormreach) ----------
   const pines = [];
   for (const reg of REGIONS) {
-    const count = { frostspine: 46, stormreach: 18 }[reg.id] || 0;
+    const count = { frostspine: 46, stormreach: 22 }[reg.id] || 0;
     if (!count) continue;
-    const frost = reg.id === 'frostspine';
-    for (const pt of scatterInRegion(reg.id, count, { maxSlope: 0.5 })) {
-      pines.push({
-        pt, scale: 0.8 + rng() * 0.7, ry: rng() * TAU,
-        top: frost ? '#e2f0f3' : '#62858a', mid: frost ? '#8cbab6' : '#56777f', low: frost ? '#5f948f' : '#4a6a73',
-      });
+    const theme = reg.id === 'frostspine' ? 'frost' : 'storm';
+    for (const pt of scatterInRegion(reg.id, count, { maxSlope: 0.5, minRadius: 9 })) {
+      pines.push({ pt, theme, scale: 0.72 + rng() * 0.55, ry: rng() * TAU });
     }
   }
-  const pineTrunkItems = pines.map((p) => ({ x: p.pt.x, y: p.pt.y - 0.15, z: p.pt.z, sx: p.scale, sy: p.scale * 1.1, sz: p.scale, ry: p.ry, color: tint('#4a382c', rng, 0.12) }));
-  const pineLowItems = pines.map((p) => ({ x: p.pt.x, y: p.pt.y, z: p.pt.z, sx: p.scale, sy: p.scale, sz: p.scale, ry: p.ry, color: tint(p.low, rng, 0.1) }));
-  const pineMidItems = pines.map((p) => ({ x: p.pt.x, y: p.pt.y, z: p.pt.z, sx: p.scale, sy: p.scale, sz: p.scale, ry: p.ry, color: tint(p.mid, rng, 0.1) }));
-  const pineTopItems = pines.map((p) => ({ x: p.pt.x, y: p.pt.y, z: p.pt.z, sx: p.scale, sy: p.scale, sz: p.scale, ry: p.ry, color: tint(p.top, rng, 0.08) }));
+  const pineTrunkItems = pines.map((p) => ({ x: p.pt.x, y: p.pt.y - 0.15, z: p.pt.z, sx: p.scale, sy: p.scale * 1.05, sz: p.scale, ry: p.ry, color: tint('#6e5642', rng, 0.12) }));
+  const gray = (k) => `rgb(${Math.round(255 * k)},${Math.round(255 * k)},${Math.round(255 * k)})`;
+  const pineItemsByTheme = { frost: [], storm: [] };
+  for (const p of pines) {
+    const k = 0.9 + rng() * 0.2;
+    pineItemsByTheme[p.theme].push({ x: p.pt.x, y: p.pt.y, z: p.pt.z, sx: p.scale, sy: p.scale, sz: p.scale, ry: p.ry, color: gray(k) });
+  }
   for (const p of pines) colliders.push({ x: p.pt.x, z: p.pt.z, r: 0.42 * p.scale });
 
   // ---------- Dead trees (Cinder Crag, Stormreach) ----------
   const dead = [];
   for (const reg of REGIONS) {
-    const count = { cindercrag: 24, stormreach: 8 }[reg.id] || 0;
+    const count = { cindercrag: 30, stormreach: 12 }[reg.id] || 0;
     for (const pt of scatterInRegion(reg.id, count, { maxSlope: 0.5 })) dead.push({ pt, scale: 0.8 + rng() * 0.7, ry: rng() * TAU, lean: (rng() - 0.5) * 0.22 });
   }
-  const deadTrunkItems = dead.map((d) => ({ x: d.pt.x, y: d.pt.y - 0.1, z: d.pt.z, sx: d.scale, sy: d.scale, sz: d.scale, ry: d.ry, rz: d.lean, color: tint('#3a2a24', rng, 0.18) }));
-  const deadTopItems = dead.map((d) => ({ x: d.pt.x, y: d.pt.y + 2.7 * d.scale, z: d.pt.z, sx: d.scale, sy: d.scale, sz: d.scale, ry: d.ry, rz: d.lean * 1.6, color: tint('#2a1e1b', rng, 0.15) }));
+  const deadItems = dead.map((d) => ({ x: d.pt.x, y: d.pt.y - 0.1, z: d.pt.z, sx: d.scale, sy: d.scale, sz: d.scale, ry: d.ry, rz: d.lean, color: tint('#74574a', rng, 0.18) }));
   for (const d of dead) colliders.push({ x: d.pt.x, z: d.pt.z, r: 0.38 * d.scale });
 
   // ---------- Rocks (+ pebbles folded into the same instanced batch; 234 total <= 250 cap) ----------
@@ -378,10 +526,10 @@ export function createProps(scene) {
   }
 
   // ---------- Materials & meshes ----------
-  const barkMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true }), 'bark');
+  const barkMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: true }), 'bark');
   const leafMat = injectSurfaceDetail(
     applyWind(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, vertexColors: true, side: THREE.DoubleSide }),
       { key: 'aw-leaf-wind', strength: 0.3, speed: 1.1, heightRef: 4.0 },
     ),
     'leaf',
@@ -395,20 +543,17 @@ export function createProps(scene) {
     stone: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.1, flatShading: true, emissive: new THREE.Color('#c89030'), emissiveIntensity: 0.55 }),
   };
 
-  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.36, 2.6, 6).translate(0, 1.3, 0);
-  const branchGeo = new THREE.CylinderGeometry(0.045, 0.11, 1.6, 5).translate(0, 0.8, 0);
-  const canopyGeo = new THREE.IcosahedronGeometry(1.55, 1).scale(1, 0.86, 1);
-  const pineTrunkGeo = new THREE.CylinderGeometry(0.16, 0.28, 1.8, 6).translate(0, 0.9, 0);
-  const pineLowGeo = new THREE.ConeGeometry(1.5, 3.4, 7).translate(0, 2.75, 0);
-  const pineMidGeo = new THREE.ConeGeometry(1.26, 3.0, 7).translate(0, 3.9, 0);
-  const pineTopGeo = new THREE.ConeGeometry(1.0, 2.8, 7).translate(0, 4.75, 0);
-  const deadTrunkGeo = new THREE.CylinderGeometry(0.16, 0.42, 3.2, 5).translate(0, 1.6, 0);
-  const deadTopGeo = new THREE.ConeGeometry(0.5, 1.7, 4).translate(0, 0.85, 0);
+  const trunkGeo = shadeBark(taperedTrunk({ height: 3.0, rBottom: 0.34, rTop: 0.19, radial: 10, rings: 6, flare: 0.7 }), 3.0);
+  const branchGeo = makeLimbGeo();
+  const canopyGeo = makeCanopyGeo(rng);
+  const pineTrunkGeo = shadeBark(taperedTrunk({ height: 2.6, rBottom: 0.25, rTop: 0.11, radial: 8, rings: 5, flare: 0.5, bend: 0.03 }), 2.6);
+  const pineGeos = { frost: makePineGeo('frost', rng), storm: makePineGeo('storm', rng) };
+  const deadGeo = makeDeadGeo(rng);
   const rockGeo = new THREE.DodecahedronGeometry(1, 0);
   const octaGeo = new THREE.OctahedronGeometry(0.5, 0).scale(1, 2.5, 1).translate(0, 1.05, 0);
   const shardGeo = new THREE.ConeGeometry(0.42, 2.2, 5).translate(0, 1.1, 0);
   const lavaGeo = new THREE.PlaneGeometry(3.6, 0.62).rotateX(-Math.PI / 2);
-  const reedGeo = new THREE.ConeGeometry(0.07, 1.15, 4).translate(0, 0.575, 0);
+  const reedGeo = shade(new THREE.ConeGeometry(0.07, 1.15, 4).translate(0, 0.575, 0), () => [1, 1, 1]);
   const pillarGeo = new THREE.BoxGeometry(1.0, 4.4, 1.0).translate(0, 2.2, 0);
   const capGeo = new THREE.BoxGeometry(1.4, 0.34, 1.4).translate(0, 0.17, 0);
   const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff7a2a, toneMapped: false, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -418,18 +563,13 @@ export function createProps(scene) {
   if (trunkItems.length) add(makeInstanced(trunkGeo, barkMat, trunkItems));
   if (branchItems.length) add(makeInstanced(branchGeo, barkMat, branchItems));
   if (canopyItems.length) add(makeInstanced(canopyGeo, leafMat, canopyItems));
-  if (canopyItems2.length) add(makeInstanced(canopyGeo, leafMat, canopyItems2));
-  if (canopyItems3.length) add(makeInstanced(canopyGeo, leafMat, canopyItems3));
   if (pineTrunkItems.length) {
     add(makeInstanced(pineTrunkGeo, barkMat, pineTrunkItems));
-    add(makeInstanced(pineLowGeo, leafMat, pineLowItems));
-    add(makeInstanced(pineMidGeo, leafMat, pineMidItems));
-    add(makeInstanced(pineTopGeo, leafMat, pineTopItems));
+    for (const theme of ['frost', 'storm']) {
+      if (pineItemsByTheme[theme].length) add(makeInstanced(pineGeos[theme], leafMat, pineItemsByTheme[theme]));
+    }
   }
-  if (deadTrunkItems.length) {
-    add(makeInstanced(deadTrunkGeo, barkMat, deadTrunkItems));
-    add(makeInstanced(deadTopGeo, leafMat, deadTopItems));
-  }
+  if (deadItems.length) add(makeInstanced(deadGeo, barkMat, deadItems));
   if (rockItems.length) add(makeInstanced(rockGeo, rockMat, rockItems));
   for (const g of crystalGroups) {
     if (!g.items.length) continue;
