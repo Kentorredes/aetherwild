@@ -52,6 +52,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060a12; col
 #ui { position: absolute; inset: 0; pointer-events: none; overflow: hidden; user-select: none; }
 #ui button { font-family: inherit; color: inherit; }
 #ui .interactive, #ui button, #ui [data-clickable] { pointer-events: auto; }
+/* A screen that is fading out (0.32 s) must not catch clicks meant for what is underneath it. */
+#ui .screen[data-active="false"] button, #ui .screen[data-active="false"] .interactive { pointer-events: none; }
 
 button { cursor: pointer; }
 button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 2px; }

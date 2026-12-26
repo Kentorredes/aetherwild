@@ -3,12 +3,17 @@
 // Loads the game in a phone-emulated Chromium context (844x390, DPR 2, touch) and a plain
 // desktop context, freezes the real-time loop, then drives real touches through CDP
 // (Input.dispatchTouchEvent) against the touch layer: joystick, drag-look, buttons, menus.
+// Pass --no-shots to skip the mobile screenshot capture at the end.
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const url = process.argv[2] || 'http://localhost:5173/';
-const SHOTS = process.argv[3] === '--shots';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS = join(ROOT, 'docs', 'screenshots');
+const argv = process.argv.slice(2);
+const NO_SHOTS = argv.includes('--no-shots');
+const url = argv.find((a) => !a.startsWith('--')) || 'http://localhost:5173/';
 const args = ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu', '--autoplay-policy=no-user-gesture-required', '--mute-audio'];
 const browser = await chromium.launch({ headless: true, args });
 
@@ -647,6 +652,93 @@ try {
     const ok = info.shown && hasPhone && desktopControlsText !== null && !desktopControlsText.includes('On a phone');
     report('controls help shows the phone column on touch only', ok, `mobilePhone=${hasPhone} shown=${info.shown} desktopPhone=${desktopControlsText?.includes('On a phone') ?? null}`);
   } catch (e) { report('controls help shows the phone column on touch only', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ mobile screenshots (real-time)
+  // Reload so the real frame loop runs again (the checks above froze rAF and stepped manually).
+  if (!NO_SHOTS) {
+    try {
+      mkdirSync(SHOTS, { recursive: true });
+      const shot = async (name) => {
+        const file = `mobile-${name}`;
+        await page.screenshot({ path: join(SHOTS, file) });
+        console.log('shot', file);
+      };
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.waitForFunction(() => !!window.__aetherwild, null, { timeout: 30000 });
+      await page.waitForTimeout(2800);
+      await shot('01-title.png');
+
+      // Starter select (tap through like a player).
+      await tap('[data-action="begin-journey"]');
+      await page.waitForSelector('.starter-card', { timeout: 5000 });
+      await page.waitForTimeout(800);
+      await shot('02-starter.png');
+
+      // Playing: stand at the Heartfield beacon with a wild neighbour, Burst charged, prompt pill up
+      // and the joystick held so its ring is visible.
+      await tap('[data-action="choose"][data-species="cindercub"]');
+      await page.waitForTimeout(1500);
+      await ev(() => { window.__aetherwild.teleportToBeacon('heartfield'); });
+      await page.waitForTimeout(4200); // let the region discovery card finish
+      await ev(() => {
+        const aw = window.__aetherwild;
+        const { ctx } = aw;
+        aw.clearEnemies();
+        const p = ctx.player;
+        const a = aw.store.get().party[0];
+        a.energy = a.maxEnergy;
+        aw.store.emit('energyChanged', { creature: a, energy: a.maxEnergy, max: a.maxEnergy });
+        const fx = -Math.sin(p.cameraYaw), fz = -Math.cos(p.cameraYaw);
+        const sx = p.pos.x + fx * 5.2 - fz * 1.4, sz = p.pos.z + fz * 5.2 + fx * 1.4;
+        aw.spawn('sparkit', { x: sx, z: sz, level: 3, hpPct: 80 });
+        p.stamina = 100;
+      });
+      await page.waitForTimeout(700);
+      await touch('touchStart', [{ x: 150, y: 250, id: 1 }]);
+      await page.waitForTimeout(200);
+      await touch('touchMove', [{ x: 180, y: 224, id: 1 }]);
+      await page.waitForTimeout(500);
+      await shot('03-playing.png');
+      await touch('touchEnd', [{ x: 180, y: 224, id: 1 }]);
+      await page.waitForTimeout(250);
+
+      // Pause.
+      await tap('[data-touch="pause"]');
+      await page.waitForTimeout(700);
+      await shot('04-pause.png');
+      await tap('[data-action="resume"]');
+      await page.waitForTimeout(450);
+
+      // Party: catch two more so cards and stable are populated, then open the party menu.
+      await ev(() => {
+        const aw = window.__aetherwild;
+        const p = aw.snapshot().player;
+        for (const sp of ['sparkit', 'chillop']) {
+          aw.spawn(sp, { x: p.x + 1.2, z: p.z - 4.5, level: 3, hpPct: 18 });
+          aw.forceRoll(true);
+          aw.tryCapture();
+          aw.stepSeconds(1.3);
+        }
+        aw.forceRoll(null);
+        aw.grantShards(10);
+      });
+      await page.waitForTimeout(500);
+      await tap('[data-touch="party"]');
+      await page.waitForTimeout(800);
+      await shot('05-party.png');
+      await tap('.party-close');
+      await page.waitForTimeout(500);
+
+      // Portrait: rotate overlay shown and play paused.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(900);
+      await shot('06-portrait.png');
+      await page.setViewportSize(MOBILE);
+      await page.waitForTimeout(300);
+    } catch (e) {
+      errors.push('mobile screenshots: ' + e.message);
+    }
+  }
 
   // ------------------------------------------------------------------ check 22
   report('no page errors', errors.length === 0, errors.length ? errors.slice(0, 4).join(' | ') : 'none');

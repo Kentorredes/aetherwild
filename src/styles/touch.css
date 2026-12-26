@@ -120,7 +120,7 @@ html.touch {
   gap: 18px;
   padding: 32px;
   text-align: center;
-  background: radial-gradient(ellipse at 50% 40%, rgba(16, 24, 42, 0.96), rgba(4, 7, 14, 0.98) 76%);
+  background: radial-gradient(ellipse at 50% 40%, #10182a, #04070e 76%);
   color: var(--ink);
   pointer-events: auto;
   touch-action: none;
@@ -258,49 +258,161 @@ html.touch .orbs-chip .keycap { display: none; }
 }
 
 /* =====================================================================
-   Short landscape phone screens: compact title so Begin Journey is tappable.
-   (The full compact-menu pass for every screen lands in the layout step.)
+   Touch menus. On a phone the keyboard columns are irrelevant, so the
+   controls help shows only the "On a phone" column.
    ===================================================================== */
 html.touch .screen { touch-action: pan-y; -webkit-overflow-scrolling: touch; }
-html.touch .controls.has-touch { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 18px; }
-html.touch .controls.has-touch .ctrl-row { gap: 7px; align-items: flex-start; }
-html.touch .controls.has-touch .ctrl-keys { width: 104px; flex-wrap: wrap; row-gap: 3px; }
-html.touch .controls.has-touch .ctrl-label { font-size: 12px; line-height: 1.3; padding-top: 2px; }
-@media (max-height: 520px) {
-  html.touch .screen-title { align-items: flex-start; overflow-y: auto; }
-  html.touch .screen-title .title-content { margin: auto 0; padding: 10px 16px 14px; max-width: 760px; }
-  html.touch .title-emblem { display: none; }
-  html.touch .title-kicker { font-size: 10px; margin-bottom: 4px; }
-  html.touch .title-logo { font-size: 46px; }
-  html.touch .title-rule { margin: 6px auto 4px; width: min(300px, 60vw); }
-  html.touch .title-tagline { font-size: 13px; margin-bottom: 6px; }
-  html.touch .title-premise { font-size: 12px; line-height: 1.45; margin-bottom: 10px; max-width: 560px; }
-  html.touch .title-actions { gap: 10px; }
-  html.touch .title-actions .btn { min-height: 44px; padding: 11px 22px; font-size: 13px; }
-  html.touch .title-footer { display: none; }
-  html.touch .title-controls { width: 100%; margin-top: 10px; padding: 8px 12px 10px; }
-  html.touch .title-controls .ctrl-title { font-size: 10px; margin-bottom: 4px; padding-bottom: 3px; letter-spacing: 0.16em; }
-  html.touch .title-controls .ctrl-row { padding: 1px 0; }
-  html.touch .title-controls .ctrl-keys .keycap { height: 18px; min-width: 18px; font-size: 9.5px; padding: 0 4px; }
-  html.touch .title-controls .ctrl-label { font-size: 11px; }
+html.touch .controls.has-touch { grid-template-columns: 1fr; gap: 6px; }
+html.touch .controls.has-touch .ctrl-col:not(.ctrl-col-touch) { display: none; }
+html.touch .controls.has-touch .ctrl-row { gap: 10px; align-items: center; }
+html.touch .controls.has-touch .ctrl-keys { width: 118px; flex-wrap: wrap; row-gap: 3px; }
+html.touch .controls.has-touch .ctrl-label { font-size: 13px; line-height: 1.3; }
 
-  /* Starter select: three compact cards side by side so a Choose button is on screen. */
+/* =====================================================================
+   Short landscape phone screens (<= 520 px tall): compact title, starter
+   select, pause, travel, revive and the party menu so every button is on
+   screen or reachable by scrolling inside its panel. Desktop untouched.
+   ===================================================================== */
+@media (max-height: 520px) {
+  /* ---------- Title ---------- */
+  html.touch .screen-title { align-items: flex-start; overflow-y: auto; }
+  html.touch .screen-title .title-content { margin: auto 0; padding: 8px 16px 10px; max-width: 760px; }
+  html.touch .title-emblem { display: none; }
+  html.touch .title-kicker { font-size: 10px; margin-bottom: 3px; }
+  html.touch .title-logo { font-size: 44px; }
+  html.touch .title-rule { margin: 5px auto 3px; width: min(300px, 60vw); }
+  html.touch .title-tagline { font-size: 12.5px; margin-bottom: 5px; }
+  html.touch .title-premise { font-size: 11.5px; line-height: 1.4; margin-bottom: 8px; max-width: 560px; }
+  html.touch .title-actions { gap: 10px; }
+  html.touch .title-actions .btn { min-height: 44px; padding: 10px 22px; font-size: 13px; }
+  html.touch .title-footer { display: none; }
+  html.touch .title-controls { width: 100%; margin-top: 8px; padding: 7px 12px 8px; }
+  html.touch .title-controls .ctrl-title { font-size: 10px; margin-bottom: 3px; padding-bottom: 3px; letter-spacing: 0.16em; }
+  html.touch .title-controls .ctrl-row { padding: 1px 0; }
+  html.touch .title-controls .ctrl-keys { width: 118px; }
+  html.touch .title-controls .ctrl-keys .keycap { height: 18px; min-width: 18px; font-size: 9.5px; padding: 0 4px; }
+  html.touch .title-controls .ctrl-label { font-size: 11.5px; }
+  /* The phone help is 7 short rows: two columns so it fits without scrolling. */
+  html.touch .title-controls .ctrl-col-touch,
+  html.touch .pause-controls .ctrl-col-touch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; }
+  html.touch .title-controls .ctrl-col-touch .ctrl-title,
+  html.touch .pause-controls .ctrl-col-touch .ctrl-title { grid-column: 1 / -1; }
+  html.touch .title-controls .ctrl-row,
+  html.touch .pause-controls .ctrl-row { padding: 2px 0; }
+
+  /* ---------- Starter select: three compact cards in one row ---------- */
   html.touch .screen-starter { padding: 8px 12px; }
   html.touch .starter-inner { gap: 8px; }
   html.touch .starter-head .kicker,
   html.touch .starter-head .screen-sub { display: none; }
-  html.touch .starter-head .screen-title-lg { font-size: 20px; margin: 0; letter-spacing: 0.14em; }
-  html.touch .starter-grid { gap: 10px; }
+  html.touch .starter-head .screen-title-lg { font-size: 19px; margin: 0; letter-spacing: 0.14em; }
+  html.touch .starter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: none; width: 100%; gap: 8px; }
   html.touch .starter-card { border-radius: 14px; }
+  html.touch .starter-card:hover { transform: none; }
   html.touch .starter-ornament,
   html.touch .starter-lore,
   html.touch .starter-kit { display: none; }
-  html.touch .starter-el { padding: 7px 12px 6px; }
-  html.touch .starter-el-name { font-size: 11px; }
-  html.touch .starter-body { padding: 6px 12px 8px; gap: 6px; }
-  html.touch .starter-name { font-size: 20px; }
-  html.touch .starter-stats { padding: 2px 0; gap: 4px; }
-  html.touch .starter-foot-btn { padding: 4px 10px 10px; }
-  html.touch .starter-choose { min-height: 44px; padding: 10px 12px; font-size: 13px; }
-  html.touch .starter-foot .btn { min-height: 34px; font-size: 11px; }
+  html.touch .starter-el { padding: 6px 10px 5px; gap: 5px; }
+  html.touch .starter-el-icon svg { width: 15px; height: 15px; }
+  html.touch .starter-el-name { font-size: 10px; letter-spacing: 0.16em; }
+  html.touch .starter-role { padding: 1px 6px; font-size: 8px; letter-spacing: 0.08em; }
+  html.touch .starter-body { padding: 5px 10px 6px; gap: 4px; }
+  html.touch .starter-name { font-size: 19px; margin: 0; }
+  html.touch .starter-stats { padding: 1px 0; gap: 3px; }
+  html.touch .starter-stats .sstat { padding: 2px 0; }
+  html.touch .starter-foot-btn { padding: 4px 8px 8px; margin-top: auto; }
+  html.touch .starter-choose { width: 100%; min-height: 44px; padding: 8px 8px; font-size: 12px; gap: 5px; }
+  html.touch .starter-foot { gap: 10px; }
+  html.touch .starter-foot .btn { min-height: 32px; font-size: 11px; }
+
+  /* ---------- Pause ---------- */
+  html.touch .screen-pause { padding: 8px; }
+  html.touch .pause-panel { width: min(560px, 100%); max-height: 96vh; padding: 10px 14px 12px; gap: 8px; border-radius: 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  html.touch .pause-head .kicker { font-size: 9px; margin-bottom: 0; }
+  html.touch .pause-head .screen-title-lg { font-size: 24px; margin: 2px 0; }
+  html.touch .pause-head .screen-sub { font-size: 11.5px; line-height: 1.35; }
+  html.touch .pause-actions { gap: 8px; }
+  html.touch .pause-actions .btn { min-height: 42px; padding: 9px 16px; font-size: 13px; }
+  html.touch .pause-controls { margin-top: 0; padding: 7px 12px 8px; gap: 3px; }
+
+  /* ---------- Travel ---------- */
+  html.touch .screen-travel { padding: 8px; }
+  html.touch .travel-panel { width: min(560px, 100%); max-height: 96vh; padding: 12px 14px 12px; gap: 8px; overflow-y: auto; touch-action: pan-y; }
+  html.touch .travel-head .screen-sub { font-size: 11.5px; line-height: 1.35; }
+  html.touch .travel-head .kicker { margin-bottom: 1px; }
+  html.touch .travel-list { gap: 6px; }
+  html.touch .travel-row { padding: 6px 8px 6px 10px; }
+  html.touch .travel-row .btn { min-height: 40px; }
+  html.touch .travel-foot .btn { min-height: 40px; }
+
+  /* ---------- Revive ---------- */
+  html.touch .screen-revive { padding: 8px 14px; overflow-y: auto; }
+  html.touch .revive-crest { width: 48px; height: 48px; margin-bottom: 4px; }
+  html.touch .revive-crest svg { width: 22px; height: 22px; }
+  html.touch .revive-content .kicker { font-size: 9px; }
+  html.touch .revive-title { font-size: 28px; margin: 2px 0 4px; }
+  html.touch .revive-sub { font-size: 12px; line-height: 1.45; margin-bottom: 10px; }
+  html.touch .revive-btn { min-height: 46px; margin-bottom: 8px; }
+  html.touch .revive-dest { font-size: 10.5px; }
+
+  /* ---------- Party & Stable ---------- */
+  html.touch .screen-party { padding: 8px; }
+  html.touch .party-panel { width: 100%; height: 96vh; padding: 8px 12px 10px; border-radius: 16px; }
+  html.touch .party-head { padding-bottom: 6px; gap: 8px; }
+  html.touch .party-head .kicker { display: none; }
+  html.touch .party-head .screen-title-md { font-size: 15px; letter-spacing: 0.1em; }
+  html.touch .party-shards { padding: 4px 10px; font-size: 11px; gap: 5px; }
+  html.touch .party-shards b { font-size: 14px; }
+  html.touch .party-shards-note,
+  html.touch .party-head .keycap { display: none; }
+  html.touch .party-close { min-height: 44px; padding: 6px 16px; font-size: 12.5px; }
+  html.touch .party-body { grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr); gap: 10px; padding-top: 6px; overflow: hidden; }
+  html.touch .party-col,
+  html.touch .stable-col { gap: 4px; }
+  html.touch .col-head { font-size: 10px; letter-spacing: 0.14em; }
+  html.touch .party-cards { gap: 5px; padding-right: 2px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  html.touch .pcard { padding: 5px 8px 6px 12px; border-radius: 10px; }
+  html.touch .pcard:hover { border-color: rgba(255, 255, 255, 0.08); }
+  html.touch .pcard-stripe { width: 3px; }
+  html.touch .pcard-head { gap: 7px; }
+  html.touch .pcard-el { width: 24px; height: 24px; }
+  html.touch .pcard-el svg { width: 14px; height: 14px; }
+  html.touch .pcard-name { font-size: 13px; }
+  html.touch .pcard-name-row { gap: 5px; }
+  html.touch .pcard-badge { padding: 1px 5px; font-size: 7.5px; letter-spacing: 0.1em; }
+  html.touch .pcard-role { font-size: 9.5px; margin-top: 0; }
+  html.touch .pcard-lv { padding: 2px 6px 3px; border-radius: 7px; }
+  html.touch .pcard-lv span { font-size: 7px; }
+  html.touch .pcard-lv b { font-size: 13px; margin-top: 0; }
+  html.touch .pcard-bars { margin: 4px 0 4px; gap: 3px; }
+  html.touch .pbar { gap: 5px; font-size: 9px; }
+  html.touch .pbar-label { width: 34px; font-size: 8px; letter-spacing: 0.06em; }
+  html.touch .pbar-track { height: 5px; }
+  html.touch .pbar-val { width: 52px; font-size: 9px; }
+  html.touch .pcard-meta { display: none; }
+  html.touch .pcard-actions { margin-top: 4px; gap: 5px; }
+  html.touch .pcard-btn { min-height: 44px; padding: 4px 6px; font-size: 10.5px; line-height: 1.15; }
+  html.touch .pcard-empty { min-height: 56px; padding: 6px; border-radius: 10px; }
+  html.touch .pcard-empty-ico,
+  html.touch .pcard-empty-sub { display: none; }
+  html.touch .pcard-empty-txt { font-size: 10px; }
+  html.touch .stable-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  html.touch .scard { min-height: 0; padding: 6px 4px 5px; gap: 2px; border-radius: 10px; }
+  html.touch .scard:hover { transform: none; }
+  html.touch .scard-el { width: 22px; height: 22px; }
+  html.touch .scard-el svg { width: 12px; height: 12px; }
+  html.touch .scard-name { font-size: 11px; }
+  html.touch .scard-sub { font-size: 8.5px; }
+  html.touch .scard-hp { height: 3px; margin-top: 0; }
+  html.touch .scard-check { top: 3px; right: 3px; width: 13px; height: 13px; }
+  html.touch .scard-check svg { width: 9px; height: 9px; }
+  html.touch .stable-empty { padding: 12px 8px; gap: 2px; border-radius: 10px; }
+  html.touch .stable-empty-ico { display: none; }
+  html.touch .stable-empty-title { font-size: 12px; }
+  html.touch .stable-empty-sub { font-size: 10px; line-height: 1.35; }
+  html.touch .stable-bar { min-height: 0; padding: 4px 6px; gap: 6px; border-radius: 10px; }
+  html.touch .stable-info { font-size: 10px; gap: 4px; }
+  html.touch .stable-info .info-name { font-size: 11px; }
+  html.touch .stable-info-hint { font-size: 10px; }
+  html.touch .stable-bar .btn { min-height: 44px; padding: 4px 10px; font-size: 10.5px; }
 }

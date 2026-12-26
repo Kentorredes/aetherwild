@@ -75,6 +75,10 @@ export function createTouch(ctx) {
       btn.classList.remove('pressed');
       onUp?.(btn);
     };
+    // Cancel the browser's compatibility mouse events for touches on the button. Without this a
+    // tap that opens a menu on pointerdown (Party/Pause) would fire its synthetic click on the
+    // screen that just appeared under the finger (e.g. Resume, same top-right spot) and close it.
+    btn.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     btn.addEventListener('pointerdown', (e) => {
       if (pid != null || !playing()) return;
       e.preventDefault();
