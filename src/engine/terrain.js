@@ -131,6 +131,32 @@ export function trailDistance(x, z) {
   return best;
 }
 
+/**
+ * Terrain layer weights at a point: grass / rock / soft (sand, lakebed, trail dirt) / snow,
+ * summing to 1, plus shoreline wetness 0..1. Steep faces shed snow and read as rock; the worn
+ * trail punches through meadow grass as soft dirt.
+ */
+export function terrainLayersAt(x, z, h = heightAt(x, z), slope = slopeAt(x, z)) {
+  const low = smoothstep(0.9, 0.35, h); // 1 at/below the waterline, 0 on dry ground
+  const rt = smoothstep(0.16, 0.40, slope + (h - 8) * 0.004);
+  const high = smoothstep(13, 23, h);
+  const snow = high * (1 - 0.75 * rt);
+  let rem = 1 - snow;
+  const softLow = low * rem;
+  rem -= softLow;
+  const rock = rt * rem;
+  rem -= rock;
+  let softTrail = 0;
+  if (x > -50 && x < 10 && z > 12 && z < 66) {
+    const pd = trailDistance(x, z) + 0.55 * fbm2(x * 0.25, z * 0.25, 909, 2);
+    softTrail = smoothstep(2.4, 0.9, pd) * 0.85 * rem;
+  }
+  const soft = softLow + softTrail;
+  const grass = Math.max(0, rem - softTrail);
+  const wet = 1 - smoothstep(0.05, 0.45, h);
+  return { grass, rock, soft, snow, wet };
+}
+
 /** Builds the vertex-colored terrain mesh. `THREE` is passed in so the pure
  *  functions above stay importable in Node tests. */
 export function buildTerrainMesh(THREE) {
@@ -138,20 +164,21 @@ export function buildTerrainMesh(THREE) {
   const n = segs + 1;
   const positions = new Float32Array(n * n * 3);
   const colors = new Float32Array(n * n * 3);
+  const layers = new Float32Array(n * n * 4);
+  const wets = new Float32Array(n * n);
   const indices = new Uint32Array(segs * segs * 6);
   const step = WORLD_SIZE / segs;
 
-  const col = [0, 0, 0];
-  const grass = [0, 0, 0];
-  const rock = [0, 0, 0];
-  const lakebed = [0.16, 0.32, 0.38];
-  const deep = [0.06, 0.16, 0.24];
-  const dirt = [0.6, 0.5, 0.34];
+  const lakebed = [0.18, 0.40, 0.44];
+  const deep = [0.05, 0.17, 0.28];
+  const dirt = [0.66, 0.52, 0.34];
+  const snowTint = [0.95, 0.97, 1.0];
 
   let p = 0;
+  let vi = 0;
   for (let iz = 0; iz < n; iz++) {
     const z = -HALF + iz * step;
-    for (let ix = 0; ix < n; ix++, p += 3) {
+    for (let ix = 0; ix < n; ix++, p += 3, vi++) {
       const x = -HALF + ix * step;
       const h = heightAt(x, z);
       positions[p] = x;
@@ -161,57 +188,49 @@ export function buildTerrainMesh(THREE) {
       const reg = REGION_BY_ID[regionAt(x, z)];
       const pal = reg.palette;
       const slope = slopeAt(x, z);
-      // Broad tonal drift + a finer mottle so grass never reads as one flat green.
-      const variation = 0.88 + 0.24 * (fbm2(x * 0.09, z * 0.09, 777, 2) * 0.5 + 0.5)
-        + 0.085 * fbm2(x * 0.42, z * 0.42, 781, 2);
+      const L = terrainLayersAt(x, z, h, slope);
 
-      grass[0] = pal.grass[0] * variation;
-      grass[1] = pal.grass[1] * variation;
-      grass[2] = pal.grass[2] * variation;
-      rock[0] = pal.rock[0];
-      rock[1] = pal.rock[1];
-      rock[2] = pal.rock[2];
+      // Broad sunlit drift + finer mottle so grass never reads as one flat green.
+      const drift = fbm2(x * 0.07, z * 0.07, 777, 2);
+      const mottle = fbm2(x * 0.42, z * 0.42, 781, 2);
+      const warmth = fbm2(x * 0.055, z * 0.055, 791, 2);
+      const variation = 0.92 + 0.13 * drift + 0.06 * mottle;
 
+      const gr = [pal.grass[0] * variation * (1 + 0.10 * warmth), pal.grass[1] * variation, pal.grass[2] * variation * (1 - 0.08 * warmth)];
+      const rk = [pal.rock[0] * (0.9 + 0.14 * mottle + 0.08 * drift), pal.rock[1] * (0.9 + 0.14 * mottle + 0.08 * drift), pal.rock[2] * (0.9 + 0.14 * mottle + 0.08 * drift)];
+
+      let so;
       if (h < -0.6) {
         const t = clamp(-h / 7, 0, 1);
-        col[0] = lerp(lakebed[0], deep[0], t);
-        col[1] = lerp(lakebed[1], deep[1], t);
-        col[2] = lerp(lakebed[2], deep[2], t);
+        so = [lerp(lakebed[0], deep[0], t), lerp(lakebed[1], deep[1], t), lerp(lakebed[2], deep[2], t)];
       } else if (h < 0.55) {
         const t = smoothstep(-0.6, 0.55, h);
-        col[0] = lerp(lakebed[0], pal.sand[0], t);
-        col[1] = lerp(lakebed[1], pal.sand[1], t);
-        col[2] = lerp(lakebed[2], pal.sand[2], t);
-        // Wet shoreline: darker, richer sand right at the waterline.
-        const wet = 1 - smoothstep(0.02, 0.36, h);
-        const wk = 1 - 0.3 * wet;
-        col[0] *= wk; col[1] *= wk; col[2] *= wk;
+        const wk = 1 - 0.28 * L.wet;
+        so = [lerp(lakebed[0], pal.sand[0], t) * wk, lerp(lakebed[1], pal.sand[1], t) * wk, lerp(lakebed[2], pal.sand[2], t) * wk];
       } else {
-        const rt = smoothstep(0.16 + 0.02 * variation, 0.4 + 0.02 * variation, slope + (h - 8) * 0.004);
-        col[0] = lerp(grass[0], rock[0], rt);
-        col[1] = lerp(grass[1], rock[1], rt);
-        col[2] = lerp(grass[2], rock[2], rt);
-        // Pale snow / dust caps on the high ridges and border mountains.
-        const high = smoothstep(13, 23, h) * 0.5;
-        if (high > 0.001) {
-          col[0] = lerp(col[0], Math.min(1, rock[0] * 1.5 + 0.08), high);
-          col[1] = lerp(col[1], Math.min(1, rock[1] * 1.5 + 0.08), high);
-          col[2] = lerp(col[2], Math.min(1, rock[2] * 1.5 + 0.08), high);
-        }
-        // Trail: packed earth with a noisy, soft edge.
-        if (x > -50 && x < 10 && z > 12 && z < 66) {
-          const pd = trailDistance(x, z) + 0.55 * fbm2(x * 0.25, z * 0.25, 909, 2);
-          const pm = smoothstep(2.4, 0.9, pd) * 0.66;
-          if (pm > 0.001) {
-            col[0] = lerp(col[0], dirt[0] * variation, pm);
-            col[1] = lerp(col[1], dirt[1] * variation, pm);
-            col[2] = lerp(col[2], dirt[2] * variation, pm);
-          }
-        }
+        // Near the shore soft ground stays sandy; up on the meadow the trail reads as earth.
+        const shore = 1 - smoothstep(0.55, 1.25, h);
+        const wk = 1 - 0.24 * L.wet;
+        so = [
+          lerp(dirt[0] * variation, pal.sand[0] * wk, shore),
+          lerp(dirt[1] * variation, pal.sand[1] * wk, shore),
+          lerp(dirt[2] * variation, pal.sand[2] * wk, shore),
+        ];
       }
-      colors[p] = col[0];
-      colors[p + 1] = col[1];
-      colors[p + 2] = col[2];
+      const sn = [
+        lerp(snowTint[0], Math.min(1, pal.rock[0] * 1.45 + 0.12), 0.3),
+        lerp(snowTint[1], Math.min(1, pal.rock[1] * 1.45 + 0.12), 0.3),
+        lerp(snowTint[2], Math.min(1, pal.rock[2] * 1.45 + 0.12), 0.3),
+      ];
+
+      colors[p] = gr[0] * L.grass + rk[0] * L.rock + so[0] * L.soft + sn[0] * L.snow;
+      colors[p + 1] = gr[1] * L.grass + rk[1] * L.rock + so[1] * L.soft + sn[1] * L.snow;
+      colors[p + 2] = gr[2] * L.grass + rk[2] * L.rock + so[2] * L.soft + sn[2] * L.snow;
+      layers[vi * 4] = L.grass;
+      layers[vi * 4 + 1] = L.rock;
+      layers[vi * 4 + 2] = L.soft;
+      layers[vi * 4 + 3] = L.snow;
+      wets[vi] = L.wet;
     }
   }
 
@@ -230,6 +249,8 @@ export function buildTerrainMesh(THREE) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aLayer', new THREE.BufferAttribute(layers, 4));
+  geo.setAttribute('aWet', new THREE.BufferAttribute(wets, 1));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeVertexNormals();
   geo.computeBoundingSphere();

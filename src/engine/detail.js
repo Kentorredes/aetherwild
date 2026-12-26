@@ -16,6 +16,17 @@ const MODE_SURFACE = {
   metal: 'metal',
 };
 
+const VERT_DECL_TERRAIN = `attribute vec4 aLayer;
+attribute float aWet;
+varying vec4 vAwLayer;
+varying float vAwWet;
+`;
+
+const TERRAIN_BIND = `
+    vAwLayer = aLayer;
+    vAwWet = aWet;
+`;
+
 const VERT_DECL = `varying vec3 vAwWorld;
 varying vec3 vAwWorldNormal;
 varying vec3 vAwObjPos;
@@ -73,6 +84,20 @@ vec3 awPlanarGrad( vec2 q, float eps ) {
   float h0 = texture2D( uAwSurf, q ).r;
   float hx = texture2D( uAwSurf, q + vec2( eps, 0.0 ) ).r;
   float hz = texture2D( uAwSurf, q + vec2( 0.0, eps ) ).r;
+  return vec3( hx - h0, 0.0, hz - h0 );
+}
+`;
+
+const FRAG_DECL_TERRAIN = `uniform sampler2D uAwRock;
+uniform sampler2D uAwDirt;
+uniform sampler2D uAwSnow;
+uniform sampler2D uAwSand;
+varying vec4 vAwLayer;
+varying float vAwWet;
+vec3 awTexGrad( sampler2D t, vec2 q, float eps ) {
+  float h0 = texture2D( t, q ).r;
+  float hx = texture2D( t, q + vec2( eps, 0.0 ) ).r;
+  float hz = texture2D( t, q + vec2( 0.0, eps ) ).r;
   return vec3( hx - h0, 0.0, hz - h0 );
 }
 `;
@@ -173,19 +198,44 @@ function triplanarBody(mode, { scale, strength, tint }) {
   }
 }
 
-/** Terrain fallback body (planar world-XZ grass modulation) until terrain layers arrive. */
+/** Terrain body: planar world-XZ layers (grass, rock, soft dirt/sand, snow) blended by aLayer. */
 function terrainBody({ scale, strength, tint }) {
   const s = f(scale);
   return `
   {
-    vec2 awQ = vAwWorld.xz * ( ${s} * 0.30 );
-    vec4 awS = texture2D( uAwSurf, awQ );
-    vec4 awS2 = texture2D( uAwSurf, awQ * 3.7 + vec2( 0.31, 0.57 ) );
-    float awK = mix( 0.80, 1.18, awS.r ) * ( 0.90 + 0.20 * awS2.b );
-    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( awK * ( 0.96 + 0.08 * awS.b ), awK, awK * ( 0.94 + 0.06 * awS.b ) ), ${f(tint)} );
-    awRough += ( 0.5 - awS.r ) * 0.2;
-    vec3 awG = awPlanarGrad( vAwWorld.xz * ( ${s} * 1.11 ), 0.003 );
-    awNw = normalize( awN - awG * ${f(strength * 4.0)} );
+    vec2 awQ = vAwWorld.xz * ${s};
+    vec4 awL = vAwLayer;
+    // Grass: fine blade mottle with a sunlit yellow-green drift.
+    vec4 awG1 = texture2D( uAwSurf, awQ * 0.36 );
+    vec4 awG2 = texture2D( uAwSurf, awQ * 1.55 + vec2( 0.21, 0.47 ) );
+    float awGk = 0.78 + 0.30 * awG1.r + 0.16 * ( awG2.b - 0.5 );
+    vec3 awKg = vec3( awGk * ( 0.93 + 0.12 * awG1.b ), awGk * ( 0.97 + 0.06 * awG1.b ), awGk * ( 0.84 + 0.06 * awG2.r ) );
+    // Rock: strata + cracks from the rock surface set.
+    vec4 awR1 = texture2D( uAwRock, awQ * 0.22 );
+    vec4 awR2 = texture2D( uAwRock, awQ * 0.86 + vec2( 0.31, 0.13 ) );
+    float awRk = 0.70 + 0.36 * awR1.r + 0.22 * ( awR2.b - 0.5 );
+    awRk *= 1.0 - 0.38 * awR1.a * ( 1.0 - awR2.r );
+    vec3 awKr = vec3( awRk, awRk * 0.985, awRk * 0.965 );
+    // Soft: gritty sand/soil blend.
+    vec4 awD1 = texture2D( uAwDirt, awQ * 0.55 );
+    vec4 awD2 = texture2D( uAwSand, awQ * 0.95 + vec2( 0.17, 0.61 ) );
+    float awDk = 0.78 + 0.26 * awD1.r + 0.20 * ( awD2.b - 0.5 );
+    vec3 awKd = vec3( awDk * ( 0.96 + 0.08 * awD1.b ), awDk * ( 0.95 + 0.06 * awD2.b ), awDk * 0.90 );
+    // Snow: soft drifts with bright sparkle speckles.
+    vec4 awS1 = texture2D( uAwSnow, awQ * 0.20 );
+    vec4 awS2 = texture2D( uAwSnow, awQ * 0.95 + vec2( 0.13, 0.29 ) );
+    float awSk = 0.86 + 0.20 * awS1.r + 0.10 * ( awS2.b - 0.5 );
+    vec3 awKs = vec3( awSk, awSk, awSk * 1.02 ) + vec3( 0.32, 0.34, 0.38 ) * awS2.a;
+    vec3 awMul = awKg * awL.x + awKr * awL.y + awKd * awL.z + awKs * awL.w;
+    // Wet shoreline: darker and glossier.
+    awMul *= 1.0 - 0.24 * vAwWet;
+    diffuseColor.rgb *= mix( vec3( 1.0 ), awMul, ${f(tint)} );
+    awRough += ( 0.5 - awG1.r ) * 0.18 * awL.x + ( 0.5 - awR2.b ) * 0.22 * awL.y - 0.38 * vAwWet;
+    vec3 awGrad = awTexGrad( uAwSurf, awQ * 1.55, 0.013 ) * ( awL.x * 2.8 )
+      + awTexGrad( uAwRock, awQ * 0.86, 0.011 ) * ( awL.y * 9.0 * ( 1.0 - 0.45 * vAwWet ) )
+      + awTexGrad( uAwDirt, awQ * 0.95, 0.013 ) * ( awL.z * 3.2 )
+      + awTexGrad( uAwSnow, awQ * 0.95, 0.013 ) * ( awL.w * 2.0 );
+    awNw = normalize( awN - awGrad * ${f(strength)} );
   }`;
 }
 
@@ -194,13 +244,26 @@ function buildMode(mode, opts) {
   return triplanarBody(mode, opts);
 }
 
+const TERRAIN_SURFACES = ['grass', 'rock', 'dirt', 'snow', 'sand'];
+const TERRAIN_UNIFORMS = ['uAwSurf', 'uAwRock', 'uAwDirt', 'uAwSnow', 'uAwSand'];
+
 function applyDetail(shader, mode, body, surfName) {
-  shader.uniforms.uAwSurf = { value: getSurface(surfName) };
+  const isTerrain = mode === 'terrain';
+  if (isTerrain) {
+    TERRAIN_SURFACES.forEach((name, i) => {
+      shader.uniforms[TERRAIN_UNIFORMS[i]] = { value: getSurface(name) };
+    });
+  } else {
+    shader.uniforms.uAwSurf = { value: getSurface(surfName) };
+  }
+  const vertDecl = isTerrain ? VERT_DECL_TERRAIN + VERT_DECL : VERT_DECL;
+  const vertBody = isTerrain ? TERRAIN_BIND + VERT_BODY : VERT_BODY;
+  const fragDecl = isTerrain ? FRAG_DECL + FRAG_DECL_TERRAIN : FRAG_DECL;
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
-    .replace('#include <project_vertex>', VERT_BODY);
+    .replace('#include <common>', `#include <common>\n${vertDecl}`)
+    .replace('#include <project_vertex>', vertBody);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${FRAG_DECL}`)
+    .replace('#include <common>', `#include <common>\n${fragDecl}`)
     .replace(
       '#include <color_fragment>',
       `#include <color_fragment>\nfloat awRough = 0.0;\nvec3 awN = normalize( vAwWorldNormal );\nvec3 awNw = awN;\n${body}`,

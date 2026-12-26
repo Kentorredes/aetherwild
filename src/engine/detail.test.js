@@ -84,6 +84,19 @@ describe('surface detail material engine', () => {
     expect(mat.customProgramCacheKey()).toBe('prev-key|aw-surf-leaf');
   });
 
+  it('terrain mode binds the layered surface sets and layer varyings', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    injectSurfaceDetail(mat, 'terrain');
+    const shader = compile(mat);
+    for (const u of ['uAwSurf', 'uAwRock', 'uAwDirt', 'uAwSnow', 'uAwSand']) {
+      expect(shader.uniforms[u].value).toBeTruthy();
+    }
+    expect(shader.vertexShader).toContain('aLayer');
+    expect(shader.vertexShader).toContain('vAwWet');
+    expect(shader.fragmentShader).toContain('vAwLayer');
+    expect(shader.fragmentShader).toContain('awTexGrad');
+  });
+
   it('aliases ruin to the stone mode', () => {
     const mat = new THREE.MeshStandardMaterial();
     injectSurfaceDetail(mat, 'ruin');

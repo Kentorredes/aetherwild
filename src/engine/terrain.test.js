@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { heightAt, slopeAt, regionAt, waterDepthAt, clampToPlayArea } from './terrain.js';
+import { heightAt, slopeAt, regionAt, waterDepthAt, clampToPlayArea, terrainLayersAt, trailDistance } from './terrain.js';
 import { REGIONS, LAKE, PLAY_RADIUS, WATER_LEVEL } from '../data/regions.js';
 
 describe('terrain contract', () => {
@@ -40,5 +40,55 @@ describe('terrain contract', () => {
     const q = { x: 5, z: 5 };
     expect(clampToPlayArea(q)).toBe(false);
     expect(q).toEqual({ x: 5, z: 5 });
+  });
+});
+
+describe('terrain layers', () => {
+  test('layer weights are non-negative and sum to one across the world', () => {
+    for (let z = -190; z <= 190; z += 38) {
+      for (let x = -190; x <= 190; x += 38) {
+        const L = terrainLayersAt(x, z);
+        for (const k of ['grass', 'rock', 'soft', 'snow']) expect(L[k], `${k}@${x},${z}`).toBeGreaterThanOrEqual(0);
+        const sum = L.grass + L.rock + L.soft + L.snow;
+        expect(sum).toBeCloseTo(1, 5);
+        expect(L.wet).toBeGreaterThanOrEqual(0);
+        expect(L.wet).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+  test('the lake bed is pure soft layer and the shoreline is wet', () => {
+    const deep = terrainLayersAt(LAKE.x, LAKE.z);
+    expect(deep.soft).toBe(1);
+    expect(deep.wet).toBe(1);
+    expect(terrainLayersAt(LAKE.x + LAKE.radius + LAKE.shore, LAKE.z).wet).toBeLessThan(0.2);
+  });
+  test('steep Cinder Crag slopes read as rock', () => {
+    const L = terrainLayersAt(123.62, 108.74);
+    expect(L.rock).toBeGreaterThan(0.5);
+  });
+  test('the worn trail reads as soft dirt even on flat meadow', () => {
+    const L = terrainLayersAt(-13, 45);
+    expect(trailDistance(-13, 45)).toBeLessThan(0.5);
+    expect(L.soft).toBeGreaterThan(0.25);
+  });
+  test('high border ridges carry snow', () => {
+    const L = terrainLayersAt(-60, -170);
+    expect(heightAt(-60, -170)).toBeGreaterThan(20);
+    expect(L.snow).toBeGreaterThan(0.3);
+  });
+  test('region palettes and sky colours keep their shape and stay in range', () => {
+    for (const r of REGIONS) {
+      for (const key of ['grass', 'rock', 'sand']) {
+        expect(Array.isArray(r.palette[key])).toBe(true);
+        expect(r.palette[key].length).toBe(3);
+        for (const c of r.palette[key]) {
+          expect(c).toBeGreaterThanOrEqual(0);
+          expect(c).toBeLessThanOrEqual(1);
+        }
+      }
+      expect(r.sky.top).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(r.sky.horizon).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(r.palette.fog).toMatch(/^#[0-9a-f]{6}$/i);
+    }
   });
 });
