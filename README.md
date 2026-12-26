@@ -6,6 +6,8 @@ Everything you see and hear is generated at runtime: Three.js geometry, vertex-c
 
 ## Play
 
+**Play online:** <https://kentorredes.github.io/aetherwild/> — works on desktop browsers and on phones in landscape (touch controls appear automatically).
+
 ```bash
 npm install        # three (runtime) + vite / vitest / playwright (dev)
 npm run dev        # dev server on http://localhost:5173

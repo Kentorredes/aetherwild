@@ -30,6 +30,8 @@ const mctx = await browser.newContext({ viewport: MOBILE, deviceScaleFactor: 2, 
 const page = await mctx.newPage();
 page.on('pageerror', (e) => errors.push('mobile pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('mobile console: ' + m.text()); });
+const failedResponses = [];
+page.on('response', (r) => { if (r.status() >= 400) failedResponses.push(`${r.status()} ${r.url()}`); });
 const cdp = await mctx.newCDPSession(page);
 page.setDefaultTimeout(5000);
 
@@ -688,6 +690,24 @@ try {
       && desktopQuality === 'full' && forced.quality === 'full' && forced.dpr > 1.25 && !forced.ui && !forced.htmlTouch;
     report('renderer reports the touch preset', ok, `mobile=${JSON.stringify(mob)} desktop=${desktopQuality} touch0=${JSON.stringify(forced)}`);
   } catch (e) { report('renderer reports the touch preset', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 24 (fonts + failed requests)
+  try {
+    const fonts = await ev(async () => {
+      await document.fonts.ready;
+      const loaded = [...document.fonts].filter((f) => f.status === 'loaded').map((f) => `${f.family} ${f.weight}`);
+      const files = performance.getEntriesByType('resource').filter((r) => /fonts\//.test(r.name)).map((r) => r.name.split('/').pop());
+      return {
+        cinzel: document.fonts.check('600 16px Cinzel'),
+        outfit: document.fonts.check('400 16px Outfit'),
+        set: document.fonts.size, loaded, files,
+      };
+    });
+    // A missing favicon.ico is ignored (the page declares favicon.svg); any other failed request counts.
+    const bad = failedResponses.filter((x) => !/\/favicon\.ico$/.test(x));
+    const ok = fonts.cinzel && fonts.outfit && fonts.loaded.length >= 2 && fonts.files.length >= 2 && bad.length === 0;
+    report('fonts load on the live build', ok, `check=${fonts.cinzel}/${fonts.outfit} loaded=${fonts.loaded.length}/${fonts.set} files=${fonts.files.length} failed=${bad.length ? JSON.stringify(bad.slice(0, 4)) : 'none'}`);
+  } catch (e) { report('fonts load on the live build', false, 'threw: ' + e.message); }
 
   // ------------------------------------------------------------------ mobile screenshots (real-time)
   // Reload so the real frame loop runs again (the checks above froze rAF and stepped manually).
