@@ -177,6 +177,7 @@ try {
 
   // ------------------------------------------------------------------ check 2 (desktop)
   let desktopControlsText = null;
+  let desktopQuality = null;
   {
     const dctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const dpage = await dctx.newPage();
@@ -191,7 +192,9 @@ try {
       rotate: !!document.querySelector('.touch-rotate'),
       lookActive: window.__aetherwild.input.lookActive,
       touchLook: window.__aetherwild.input.touchLook,
+      quality: window.__aetherwild.ctx.view.quality,
     }));
+    desktopQuality = d.quality;
     report('desktop: no touch layer, no html.touch', !d.htmlTouch && !d.ui && !d.rotate && !d.touchLook && !d.lookActive, JSON.stringify(d));
     // Desktop controls help (compared against the phone column in check 21).
     await dpage.evaluate(() => document.querySelector('[data-action="controls"]')?.click());
@@ -652,6 +655,39 @@ try {
     const ok = info.shown && hasPhone && desktopControlsText !== null && !desktopControlsText.includes('On a phone');
     report('controls help shows the phone column on touch only', ok, `mobilePhone=${hasPhone} shown=${info.shown} desktopPhone=${desktopControlsText?.includes('On a phone') ?? null}`);
   } catch (e) { report('controls help shows the phone column on touch only', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ check 23 (renderer preset)
+  try {
+    const mob = await ev(() => ({
+      quality: window.__aetherwild.ctx.view.quality,
+      dpr: window.__aetherwild.ctx.renderer.getPixelRatio(),
+      shadows: window.__aetherwild.ctx.renderer.shadowMap.enabled,
+      composer: !!window.__aetherwild.ctx.view.composer,
+      bloom: !!window.__aetherwild.ctx.view.bloom,
+      samples: window.__aetherwild.ctx.view.composer?.renderTarget1?.samples ?? 0,
+      deviceDpr: window.devicePixelRatio,
+    }));
+    // A touch phone that explicitly opts out with ?touch=0 gets the full desktop preset and no touch layer.
+    let forced = null;
+    {
+      const fctx = await browser.newContext({ viewport: MOBILE, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      const fpage = await fctx.newPage();
+      fpage.on('pageerror', (e) => errors.push('touch=0 pageerror: ' + e.message));
+      await fpage.goto(url + (url.includes('?') ? '&' : '?') + 'touch=0', { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await fpage.waitForFunction(() => !!window.__aetherwild, null, { timeout: 30000 });
+      await fpage.waitForTimeout(300);
+      forced = await fpage.evaluate(() => ({
+        quality: window.__aetherwild.ctx.view.quality,
+        dpr: window.__aetherwild.ctx.renderer.getPixelRatio(),
+        ui: !!document.querySelector('.touch-ui'),
+        htmlTouch: document.documentElement.classList.contains('touch'),
+      }));
+      await fctx.close();
+    }
+    const ok = mob.quality === 'touch' && mob.dpr <= 1.25 && mob.deviceDpr === 2 && mob.shadows && mob.composer && mob.bloom && mob.samples === 0
+      && desktopQuality === 'full' && forced.quality === 'full' && forced.dpr > 1.25 && !forced.ui && !forced.htmlTouch;
+    report('renderer reports the touch preset', ok, `mobile=${JSON.stringify(mob)} desktop=${desktopQuality} touch0=${JSON.stringify(forced)}`);
+  } catch (e) { report('renderer reports the touch preset', false, 'threw: ' + e.message); }
 
   // ------------------------------------------------------------------ mobile screenshots (real-time)
   // Reload so the real frame loop runs again (the checks above froze rAF and stepped manually).

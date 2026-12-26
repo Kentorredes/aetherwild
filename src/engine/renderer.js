@@ -4,8 +4,11 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { resolveTouchMode } from './touchMath.js';
 
 export const MAX_DPR = 1.75;
+/** Phones render fewer pixels (capped pixel ratio) and skip composer MSAA; shadows, bloom and grade stay. */
+export const TOUCH_MAX_DPR = 1.25;
 
 /** Final display-space grade: gentle contrast/saturation, soft split-tone, corner vignette and a
  *  static dither that removes 8-bit banding from the sky gradient. Runs after tone mapping. */
@@ -58,8 +61,10 @@ function hardwareSamples(renderer) {
 }
 
 export function createRenderer(canvas) {
+  const touch = resolveTouchMode();
+  const dprCap = touch ? TOUCH_MAX_DPR : MAX_DPR;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DPR));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -82,7 +87,8 @@ export function createRenderer(canvas) {
     composer = new EffectComposer(renderer);
     // Composer targets are not multisampled by default, so the canvas `antialias` flag alone
     // would leave edges jaggy once the composer is in the chain. Hardware GPU: 4x MSAA.
-    const samples = hardwareSamples(renderer);
+    // Phones skip composer MSAA (it is the biggest fill-rate cost on a mobile GPU).
+    const samples = touch ? 0 : hardwareSamples(renderer);
     if (samples) {
       composer.renderTarget1.samples = samples;
       composer.renderTarget2.samples = samples;
@@ -103,7 +109,7 @@ export function createRenderer(canvas) {
   function resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DPR));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.setSize(w, h, false);
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
@@ -118,5 +124,5 @@ export function createRenderer(canvas) {
     else renderer.render(scene, camera);
   }
 
-  return { renderer, scene, camera, composer, bloom, grade, render, resize };
+  return { renderer, scene, camera, composer, bloom, grade, render, resize, quality: touch ? 'touch' : 'full' };
 }
