@@ -6,6 +6,9 @@ export function createInput(canvas, doc = document, win = window) {
   const pressed = new Set();
   const clicked = new Set();
   const mouse = { dx: 0, dy: 0, wheel: 0, x: 0, y: 0, buttons: 0 };
+  // Touch drag-to-look keeps its own delta channel so pointer-locked mouse look on a
+  // touch-capable laptop keeps the desktop sensitivity while finger drags use the touch gain.
+  const touchLookDelta = { dx: 0, dy: 0 };
   const lockCbs = [];
   const lockLostCbs = [];
   let locked = false;
@@ -94,6 +97,7 @@ export function createInput(canvas, doc = document, win = window) {
   const api = {
     keys: keysDown,
     mouse,
+    touchLookDelta,
     axis,
     virtualKeys,
     touchLook: false,
@@ -112,7 +116,7 @@ export function createInput(canvas, doc = document, win = window) {
     tapVirtual(code) { pressed.add(code); },
     virtualClick(button = 0) { clicked.add(button); },
     setAxis(x, y) { axis.x = x; axis.y = y; },
-    addLook(dx, dy) { mouse.dx += dx; mouse.dy += dy; },
+    addLook(dx, dy) { touchLookDelta.dx += dx; touchLookDelta.dy += dy; },
     justPressed: (code) => pressed.has(code),
     consumePressed(code) {
       if (!pressed.has(code)) return false;
@@ -135,6 +139,8 @@ export function createInput(canvas, doc = document, win = window) {
       mouse.dx = 0;
       mouse.dy = 0;
       mouse.wheel = 0;
+      touchLookDelta.dx = 0;
+      touchLookDelta.dy = 0;
       lockRequested = locked;
     },
     clear() {
@@ -144,6 +150,8 @@ export function createInput(canvas, doc = document, win = window) {
       axis.y = 0;
       pressed.clear();
       clicked.clear();
+      touchLookDelta.dx = 0;
+      touchLookDelta.dy = 0;
     },
   };
   return api;

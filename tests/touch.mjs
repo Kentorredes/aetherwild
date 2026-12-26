@@ -160,6 +160,15 @@ try {
     window.__sfx = [];
     a.playSfx = (name, opts) => { window.__sfx.push(name); return orig(name, opts); };
     a.__sfxSpy = true;
+    // Count virtual clicks (the attack button's press + its 0.32 s repeat timer) separately from
+    // attacks actually accepted by combat (attack locks can drop a tick).
+    const inp = window.__aetherwild.input;
+    if (!inp.__clickSpy) {
+      const origClick = inp.virtualClick.bind(inp);
+      window.__vclicks = 0;
+      inp.virtualClick = (b = 0) => { window.__vclicks++; return origClick(b); };
+      inp.__clickSpy = true;
+    }
   });
 
   // ------------------------------------------------------------------ check 1
@@ -179,6 +188,7 @@ try {
 
   // ------------------------------------------------------------------ check 2 (desktop)
   let desktopControlsText = null;
+  let desktopPhoneCol = null;
   let desktopQuality = null;
   {
     const dctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
@@ -202,6 +212,7 @@ try {
     await dpage.evaluate(() => document.querySelector('[data-action="controls"]')?.click());
     await dpage.waitForTimeout(120);
     desktopControlsText = await dpage.evaluate(() => document.querySelector('.title-controls')?.textContent ?? '');
+    desktopPhoneCol = await dpage.evaluate(() => !!document.querySelector('.title-controls .ctrl-col-touch'));
     await dctx.close();
   }
 
@@ -280,6 +291,38 @@ try {
       `yawΔ=${dyaw.toFixed(3)} rad (expect -0.660) pitchΔ=${dpitch.toFixed(3)} rad (expect +0.330)`);
   } catch (e) { report('look drag rotates camera yaw and pitch', false, 'threw: ' + e.message); }
 
+  // ------------------------------------------------------------------ mouse look gain on a touch device
+  // A touchscreen laptop runs in touch mode (touchLook) but its pointer-locked mouse must keep the
+  // desktop gain, while finger drags keep the touch gain: each source has its own delta channel.
+  try {
+    await reset();
+    await startAt(runway.cy);
+    const b = await playerSnap();
+    await ev(() => {
+      const input = window.__aetherwild.input;
+      window.__locked = Object.getOwnPropertyDescriptor(input, 'locked');
+      Object.defineProperty(input, 'locked', { value: true, configurable: true });
+      input.mouse.dx += 100; input.mouse.dy += -50;
+    });
+    await step(DT);
+    const m = await playerSnap();
+    await ev(() => {
+      const input = window.__aetherwild.input;
+      Object.defineProperty(input, 'locked', window.__locked);
+      delete window.__locked;
+      input.addLook(120, 60);
+    });
+    await step(DT);
+    const t = await playerSnap();
+    await ev(() => { const input = window.__aetherwild.input; input.mouse.dx = 0; input.mouse.dy = 0; });
+    const dMouseYaw = m.cameraYaw - b.cameraYaw, dMousePitch = m.cameraPitch - b.cameraPitch;
+    const dTouchYaw = t.cameraYaw - m.cameraYaw, dTouchPitch = t.cameraPitch - m.cameraPitch;
+    const ok = Math.abs(dMouseYaw + 100 * 0.0024) <= 1e-3 && Math.abs(dMousePitch + 50 * 0.0024) <= 1e-3
+      && Math.abs(dTouchYaw + 120 * 0.0055) <= 1e-3 && Math.abs(dTouchPitch - 60 * 0.0055) <= 1e-3;
+    report('mouse look keeps desktop gain when touch mode is on', ok,
+      `mouse yawΔ=${dMouseYaw.toFixed(3)} pitchΔ=${dMousePitch.toFixed(3)} (expect -0.240 / -0.120) touch yawΔ=${dTouchYaw.toFixed(3)} pitchΔ=${dTouchPitch.toFixed(3)} (expect -0.660 / +0.330)`);
+  } catch (e) { report('mouse look keeps desktop gain when touch mode is on', false, 'threw: ' + e.message); }
+
   // ------------------------------------------------------------------ check 7
   try {
     await reset();
@@ -330,26 +373,40 @@ try {
     await reset();
     await step(0.05);
     const c0 = await sfxCount('attack');
+    const k0 = await ev(() => window.__vclicks);
     await tapAt(await center('[data-touch="attack"]'));
     await step(DT);
     const c1 = await sfxCount('attack');
+    const k1 = await ev(() => window.__vclicks);
     const c = await center('[data-touch="attack"]');
+    const holdStart = Date.now();
     await touch('touchStart', [{ x: c.x, y: c.y, id: 5 }]);
     // Hold for ~1.44 s of real time while the game time advances with it.
     for (let i = 0; i < 24; i++) { await page.waitForTimeout(60); await step(0.06); }
+    const holdMs = Date.now() - holdStart;
     const c2 = await sfxCount('attack');
+    const k2 = await ev(() => window.__vclicks);
     await touch('touchEnd', [{ x: c.x, y: c.y, id: 5 }]);
     // A repeat tick that fired in the last milliseconds before the lift may still be sitting in
     // input.clicked waiting for the next step; let at most that one queued click land.
     await page.waitForTimeout(40);
     await step(0.05);
     const cQuiet = await sfxCount('attack');
+    const kQuiet = await ev(() => window.__vclicks);
     await page.waitForTimeout(700);
     await step(0.1);
     const c3 = await sfxCount('attack');
+    const k3 = await ev(() => window.__vclicks);
     const extra = c2 - c1;
-    report('attack button fires once per tap and repeats while held', c1 - c0 === 1 && extra >= 2 && extra <= 4 && cQuiet - c2 <= 1 && c3 === cQuiet,
-      `tap +${c1 - c0}, hold +${extra}, after release +${cQuiet - c2} then +${c3 - cQuiet}`);
+    const tapClicks = k1 - k0, holdClicks = k2 - k1;
+    // One click on press, then one per 0.32 s tick while held (±1 tick for timer/loop phase).
+    const expectClicks = 1 + Math.floor(holdMs / 320);
+    const ok = tapClicks === 1 && c1 - c0 === 1
+      && Math.abs(holdClicks - expectClicks) <= 1 && holdClicks >= 3
+      && extra >= 2 && extra <= holdClicks
+      && cQuiet - c2 <= 1 && c3 === cQuiet && kQuiet === k2 && k3 === kQuiet;
+    report('attack button fires once per tap and repeats while held', ok,
+      `tap +${c1 - c0} (${tapClicks} click), hold +${extra} attacks / ${holdClicks} clicks (${holdMs} ms → expect ${expectClicks}±1), after release +${cQuiet - c2} then +${c3 - cQuiet} (${kQuiet - k2}/${k3 - kQuiet} clicks)`);
   } catch (e) { report('attack button fires once per tap and repeats while held', false, 'threw: ' + e.message); }
 
   // ------------------------------------------------------------------ check 10
@@ -528,6 +585,7 @@ try {
         sfx: (window.__sfx || []).filter((x) => x === 'skill').length,
         cooling: document.querySelector('.act-skill').classList.contains('cooling'),
         cd: (aw.ctx.playerCombat.cooldowns.get(a.uid)?.skillUntil || 0) > aw.ctx.now,
+        touchAction: getComputedStyle(document.querySelector('.act-skill')).touchAction,
       };
     });
     await step(1.8);
@@ -549,7 +607,7 @@ try {
       };
     });
     // Burst spends the energy bar (it refills slowly, so allow a step of regen).
-    report('skill and burst HUD buttons fire from touch', sk.sfx === 1 && sk.cooling && sk.cd && bu.sfx === 1 && bu.max > 0 && bu.energy < bu.max * 0.2,
+    report('skill and burst HUD buttons fire from touch', sk.sfx === 1 && sk.cooling && sk.cd && sk.touchAction === 'manipulation' && bu.sfx === 1 && bu.max > 0 && bu.energy < bu.max * 0.2,
       `skill=${JSON.stringify(sk)} burst=${JSON.stringify(bu)}`);
   } catch (e) { report('skill and burst HUD buttons fire from touch', false, 'threw: ' + e.message); }
 
@@ -564,8 +622,9 @@ try {
       const n = document.querySelector('.prompt-pill');
       return {
         show: n.classList.contains('show'),
-        interactive: n.classList.contains('interactive'),
         role: n.getAttribute('role'),
+        tabIndex: n.getAttribute('tabindex'),
+        ariaHidden: n.getAttribute('aria-hidden'),
         text: n.textContent.trim(),
         pe: getComputedStyle(n).pointerEvents,
         mode: aw.snapshot().mode,
@@ -578,10 +637,49 @@ try {
     await ev(() => window.__aetherwild.setMode('playing'));
     await page.waitForTimeout(60);
     const closed = await ev(() => window.__aetherwild.snapshot().mode);
-    const ok = pill.show && pill.interactive && pill.role === 'button' && pill.pe === 'auto' && pill.mode === 'playing'
-      && after.mode === 'travel' && after.screen === 'travel' && closed === 'playing';
-    report('prompt pill tap interacts (beacon rest)', ok, `pill=${JSON.stringify(pill)} after=${JSON.stringify(after)} closed=${closed}`);
-  } catch (e) { report('prompt pill tap interacts (beacon rest)', false, 'threw: ' + e.message); }
+    // While shown, the pill is a real button for the keyboard too: focus it and press Enter.
+    await step(0.05);
+    await ev(() => document.querySelector('.prompt-pill').focus());
+    await page.keyboard.press('Enter');
+    await step(0.05);
+    const kb = await ev(() => ({ mode: window.__aetherwild.snapshot().mode, screen: window.__aetherwild.ui().activeScreen() }));
+    await ev(() => window.__aetherwild.setMode('playing'));
+    await page.waitForTimeout(60);
+    const ok = pill.show && pill.role === 'button' && pill.tabIndex === '0' && pill.ariaHidden === 'false' && pill.pe === 'auto' && pill.mode === 'playing'
+      && after.mode === 'travel' && after.screen === 'travel' && closed === 'playing'
+      && kb.mode === 'travel' && kb.screen === 'travel';
+    report('prompt pill tap and Enter interact (beacon rest)', ok, `pill=${JSON.stringify(pill)} after=${JSON.stringify(after)} closed=${closed} enter=${JSON.stringify(kb)}`);
+  } catch (e) { report('prompt pill tap and Enter interact (beacon rest)', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ hidden prompt pill
+  // Without a prompt the pill is only faded out (it keeps its layout slot), so it must not be a
+  // hit target, a tab stop or exposed to assistive tech.
+  try {
+    await reset();
+    await ev(() => {
+      const aw = window.__aetherwild;
+      aw.clearEnemies();
+      aw.ctx.player.teleport(aw.SPAWN.x + 25, aw.SPAWN.z + 25);
+    });
+    await step(0.3);
+    const hid = await ev(() => {
+      const aw = window.__aetherwild;
+      aw.ctx.hud.update(1 / 60);
+      const n = document.querySelector('.prompt-pill');
+      const r = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return {
+        show: n.classList.contains('show'), pe: getComputedStyle(n).pointerEvents,
+        tabIndex: n.getAttribute('tabindex'), ariaHidden: n.getAttribute('aria-hidden'),
+        text: n.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height),
+        hit: hit ? (hit.id || hit.className || hit.tagName) : null,
+        focused: document.activeElement === n,
+      };
+    });
+    const ok = !hid.show && hid.pe === 'none' && hid.tabIndex === '-1' && hid.ariaHidden === 'true'
+      && hid.w > 0 && hid.h !== 0 && hid.hit === 'game' && !hid.focused;
+    report('hidden prompt pill is not a hit target or tab stop', ok, JSON.stringify(hid));
+  } catch (e) { report('hidden prompt pill is not a hit target or tab stop', false, 'threw: ' + e.message); }
 
   // ------------------------------------------------------------------ check 19
   try {
@@ -607,6 +705,7 @@ try {
       return {
         party: aw.snapshot().party.length, active: aw.snapshot().activeIndex, cards: nodes.length,
         pe: nodes[1] ? getComputedStyle(nodes[1]).pointerEvents : null,
+        touchAction: nodes[1] ? getComputedStyle(nodes[1]).touchAction : null,
         role: nodes[1]?.getAttribute('role') ?? null,
         pt: b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null,
       };
@@ -615,7 +714,7 @@ try {
     await step(2 / 60);
     const after = await ev(() => ({ active: window.__aetherwild.snapshot().activeIndex, mode: window.__aetherwild.snapshot().mode }));
     const ok = cap.first && cap.party === 1 && before.party === 2 && before.cards === 2 && before.active === 0
-      && before.pe === 'auto' && before.role === 'button' && before.pt && after.active === 1 && after.mode === 'playing';
+      && before.pe === 'auto' && before.touchAction === 'manipulation' && before.role === 'button' && before.pt && after.active === 1 && after.mode === 'playing';
     report('party card tap swaps the active creature', ok, `capture=${JSON.stringify(cap)} before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
   } catch (e) { report('party card tap swaps the active creature', false, 'threw: ' + e.message); }
 
@@ -656,12 +755,66 @@ try {
     const info = await ev(() => {
       const n = document.querySelector('.title-controls');
       const cs = n ? getComputedStyle(n) : null;
-      return { text: n?.textContent || '', shown: !!n && cs.display !== 'none' && n.getBoundingClientRect().height > 0 };
+      const cols = n ? [...n.querySelectorAll('.ctrl-col')] : [];
+      const visibleCols = cols.filter((c) => getComputedStyle(c).display !== 'none');
+      const phone = n?.querySelector('.ctrl-col-touch') ?? null;
+      return {
+        text: n?.textContent || '',
+        hasTouch: !!n?.classList.contains('has-touch'),
+        shown: !!n && cs.display !== 'none' && n.getBoundingClientRect().height > 0,
+        total: cols.length, visible: visibleCols.length,
+        phoneVisible: !!phone && getComputedStyle(phone).display !== 'none' && phone.getBoundingClientRect().height > 0,
+        phoneRows: phone ? phone.querySelectorAll('.ctrl-row').length : 0,
+        visibleIsPhone: visibleCols.length === 1 && visibleCols[0] === phone,
+      };
     });
-    const hasPhone = info.text.includes('On a phone');
-    const ok = info.shown && hasPhone && desktopControlsText !== null && !desktopControlsText.includes('On a phone');
-    report('controls help shows the phone column on touch only', ok, `mobilePhone=${hasPhone} shown=${info.shown} desktopPhone=${desktopControlsText?.includes('On a phone') ?? null}`);
+    const ok = info.shown && info.hasTouch && info.visibleIsPhone && info.phoneVisible && info.phoneRows === 7
+      && desktopControlsText !== null && !desktopControlsText.includes('On a phone') && desktopPhoneCol === false;
+    report('controls help shows the phone column on touch only', ok,
+      `mobile: cols ${info.visible}/${info.total} visible, phoneVisible=${info.phoneVisible} rows=${info.phoneRows} hasTouch=${info.hasTouch}; desktopPhoneCol=${desktopPhoneCol}`);
   } catch (e) { report('controls help shows the phone column on touch only', false, 'threw: ' + e.message); }
+
+  // ------------------------------------------------------------------ safe-area insets (notched phone, landscape)
+  // iPhone-class landscape cutout: 47 px on both sides and a 21 px home-indicator strip at the
+  // bottom. Every screen must pad its content inside that rectangle and its panel must stay in it.
+  try {
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 47, bottom: 21, right: 47 } });
+    const inset = { left: 47, right: 844 - 47, bottom: 390 - 21 };
+    const cases = [
+      { screen: 'title', open: () => window.__aetherwild.toTitle(), panel: '.title-content' },
+      { screen: 'starter', open: () => { const aw = window.__aetherwild; aw.toTitle(); return aw.setMode('starterSelect'); }, panel: '.starter-grid' },
+      { screen: 'pause', open: () => window.__aetherwild.setMode('pause'), panel: '.pause-panel' },
+      { screen: 'party', open: () => window.__aetherwild.setMode('partyMenu'), panel: '.party-panel' },
+      { screen: 'travel', open: () => window.__aetherwild.setMode('travel'), panel: '.travel-panel' },
+      { screen: 'revive', open: () => window.__aetherwild.wipeParty(), panel: '.revive-content' },
+    ];
+    const area = [];
+    for (const c of cases) {
+      if (c.screen !== 'title') await reset();
+      await ev(`(${c.open.toString()})()`);
+      await page.waitForTimeout(400);
+      area.push(await ev(({ want, panelSel }) => {
+        const scr = document.querySelector('.screen[data-active="true"]');
+        if (!scr) return { want, active: null };
+        const cs = getComputedStyle(scr);
+        const p = scr.querySelector(panelSel) || scr;
+        const r = p.getBoundingClientRect();
+        return {
+          want, active: scr.dataset.screen,
+          padL: Math.round(parseFloat(cs.paddingLeft)), padR: Math.round(parseFloat(cs.paddingRight)), padB: Math.round(parseFloat(cs.paddingBottom)),
+          left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom),
+          scrollH: scr.scrollHeight, clientH: scr.clientHeight,
+        };
+      }, { want: c.screen, panelSel: c.panel }));
+      if (c.screen === 'revive') await ev(() => window.__aetherwild.setMode('playing'));
+    }
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, bottom: 0, right: 0 } });
+    await reset();
+    const bad = area.filter((a) => a.active !== a.want || a.padL < 47 || a.padR < 47 || a.padB < 21
+      || a.left < inset.left - 0.5 || a.right > inset.right + 0.5 || a.top < -0.5 || a.bottom > inset.bottom + 0.5);
+    report('screens keep content inside phone safe-area insets', bad.length === 0,
+      bad.length ? `bad=${JSON.stringify(bad)}` : area.map((a) => `${a.want}: pad ${a.padL}/${a.padR}/${a.padB} panel ${a.left}..${a.right} y ${a.top}..${a.bottom}`).join(' | '));
+  } catch (e) { report('screens keep content inside phone safe-area insets', false, 'threw: ' + e.message); }
 
   // ------------------------------------------------------------------ check 23 (renderer preset)
   try {
@@ -710,7 +863,8 @@ try {
     });
     // A missing favicon.ico is ignored (the page declares favicon.svg); any other failed request counts.
     const bad = failedResponses.filter((x) => !/\/favicon\.ico$/.test(x));
-    const ok = fonts.cinzel && fonts.outfit && fonts.loaded.length >= 2 && fonts.files.length >= 2 && bad.length === 0;
+    // Every declared face (7: Cinzel + Outfit weights) must be loaded, not just the two families.
+    const ok = fonts.cinzel && fonts.outfit && fonts.set >= 7 && fonts.loaded.length === fonts.set && fonts.files.length >= 7 && bad.length === 0;
     report('fonts load on the live build', ok, `check=${fonts.cinzel}/${fonts.outfit} loaded=${fonts.loaded.length}/${fonts.set} files=${fonts.files.length} failed=${bad.length ? JSON.stringify(bad.slice(0, 4)) : 'none'}`);
   } catch (e) { report('fonts load on the live build', false, 'threw: ' + e.message); }
 

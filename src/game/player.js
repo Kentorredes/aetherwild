@@ -182,13 +182,18 @@ export function createPlayer(ctx) {
     const st = ctx.store.get();
 
     // ---------- Camera look ----------
-    if (input?.lookActive) {
-      // Pointer-locked mouse look or touch drag-to-look (touch deltas feed input.mouse via addLook,
-      // in CSS pixels; touch drags use their own gain so a 180° turn fits a phone screen).
-      const lookSens = input.touchLook ? TOUCH_LOOK_GAIN : SENS;
-      player.cameraYaw -= (input.mouse.dx || 0) * lookSens;
-      player.cameraPitch = clamp(player.cameraPitch + (input.mouse.dy || 0) * lookSens, -0.55, 1.15);
-    } else if (input && !input.touchLook) {
+    // Pointer-locked mouse look and touch drag-to-look use separate delta channels and gains:
+    // the mouse keeps the desktop sensitivity even when touch mode is on (touchscreen laptop),
+    // while finger drags use their own gain so a 180° turn fits a phone screen.
+    if (input?.locked) {
+      player.cameraYaw -= (input.mouse.dx || 0) * SENS;
+      player.cameraPitch = clamp(player.cameraPitch + (input.mouse.dy || 0) * SENS, -0.55, 1.15);
+    }
+    if (input?.touchLook) {
+      const td = input.touchLookDelta;
+      player.cameraYaw -= (td?.dx || 0) * TOUCH_LOOK_GAIN;
+      player.cameraPitch = clamp(player.cameraPitch + (td?.dy || 0) * TOUCH_LOOK_GAIN, -0.55, 1.15);
+    } else if (input && !input.lookActive) {
       // Keyboard camera fallback when pointer lock is not active (Q/E are skills, so use arrows).
       if (input.isDown('ArrowLeft')) player.cameraYaw += 1.8 * dt;
       if (input.isDown('ArrowRight')) player.cameraYaw -= 1.8 * dt;

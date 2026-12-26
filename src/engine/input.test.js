@@ -34,14 +34,22 @@ describe('input virtual layer', () => {
     expect(input.justClicked(0)).toBe(false);
     expect(input.justClicked(1)).toBe(false);
   });
-  it('accumulates look deltas until endFrame and keeps the axis', () => {
+  it('accumulates touch look deltas in their own channel until endFrame and keeps the axis', () => {
     const { input } = fakeEnv();
     input.setAxis(0.5, 1);
     input.addLook(10, -4); input.addLook(10, -4);
-    expect(input.mouse.dx).toBe(20); expect(input.mouse.dy).toBe(-8);
-    input.endFrame();
+    expect(input.touchLookDelta.dx).toBe(20); expect(input.touchLookDelta.dy).toBe(-8);
+    // Touch drags must never leak into the mouse channel (mouse sensitivity is desktop-only).
     expect(input.mouse.dx).toBe(0); expect(input.mouse.dy).toBe(0);
+    input.endFrame();
+    expect(input.touchLookDelta.dx).toBe(0); expect(input.touchLookDelta.dy).toBe(0);
     expect(input.axis).toEqual({ x: 0.5, y: 1 });
+  });
+  it('clear drops pending touch look deltas too', () => {
+    const { input } = fakeEnv();
+    input.addLook(30, 12);
+    input.clear();
+    expect(input.touchLookDelta).toEqual({ dx: 0, dy: 0 });
   });
   it('lookActive is pointer lock or touchLook', () => {
     const { input, doc, docListeners, canvas } = fakeEnv();

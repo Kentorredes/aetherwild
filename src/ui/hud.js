@@ -63,12 +63,22 @@ export function createHud(ctx) {
 
   // ---------- Bottom centre: prompt + vitals ----------
   const promptText = el('span', { class: 'prompt-text' });
-  const promptPill = el('div', { class: 'prompt-pill interactive', role: 'button', tabindex: '0', 'aria-label': 'Interact' },
+  // No `interactive` class here: `#ui .interactive` would give the pill pointer-events even while
+  // it is faded out. The `.hud[data-visible="true"] .prompt-pill.show` rule (hud.css) enables it only
+  // while a prompt is actually showing, and syncPromptA11y() keeps it out of the tab order otherwise.
+  const promptPill = el('div', { class: 'prompt-pill', role: 'button', tabindex: '-1', 'aria-hidden': 'true', 'aria-label': 'Interact' },
     el('span', { class: 'keycap prompt-key' }, 'F'),
     promptText,
   );
   // Tapping the pill interacts exactly like pressing F while a prompt is showing.
   promptPill.addEventListener('click', () => { if (promptStr) ctx.input?.tapVirtual?.('KeyF'); });
+  // Keyboard activation mirrors the click; stop the event so Space is not also read as Jump.
+  promptPill.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (promptStr) ctx.input?.tapVirtual?.('KeyF');
+  });
   const vitalsElIcon = el('div', { class: 'vitals-el' });
   const vitalsName = el('span', { class: 'vitals-name' });
   const vitalsLv = el('span', { class: 'vitals-lv' });
@@ -229,6 +239,13 @@ export function createHud(ctx) {
         ),
       );
       node.addEventListener('click', () => { if (i !== store.get().activeIndex) ctx.playerCombat?.trySwap(i); });
+      // Enter/Space on a focused card swaps too; stop the event so Space is not also Jump.
+      node.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (i !== store.get().activeIndex) ctx.playerCombat?.trySwap(i);
+      });
       partyRoot.appendChild(node);
       partyRefs.push({ node, fill, cache: {} });
     });
@@ -385,6 +402,7 @@ export function createHud(ctx) {
     } else {
       toggleClass(promptPill, 'show', false);
     }
+    syncPromptA11y();
 
     // Low HP vignette
     const a = st.party[st.activeIndex];
@@ -406,6 +424,14 @@ export function createHud(ctx) {
     minimap.redraw();
   }
 
+  // The pill is only a real control while the HUD is visible and a prompt is showing.
+  function syncPromptA11y() {
+    const live = visible && !!promptStr;
+    promptPill.setAttribute('tabindex', live ? '0' : '-1');
+    promptPill.setAttribute('aria-hidden', live ? 'false' : 'true');
+    if (!live && promptPill.ownerDocument?.activeElement === promptPill) promptPill.blur();
+  }
+
   function setVisible(v) {
     visible = !!v;
     root.dataset.visible = visible ? 'true' : 'false';
@@ -413,6 +439,8 @@ export function createHud(ctx) {
       cache.region = '';
       applyRegionChip();
       minimap.draw(performance.now(), true);
+    } else {
+      syncPromptA11y();
     }
   }
 

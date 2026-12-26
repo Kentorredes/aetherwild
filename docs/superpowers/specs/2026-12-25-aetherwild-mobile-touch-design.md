@@ -286,13 +286,16 @@ and the structure of `touch.js` (helpers split so the pure math is unit-testable
 ### What shipped
 
 - **Input primitives** (`src/engine/input.js`): `virtualKeys` / `setVirtualKey` / `tapVirtual`,
-  `virtualClick`, analog `axis` / `setAxis`, `addLook`, `touchLook` / `lookActive`; `clear()`
-  releases all of it. `isDown` sees virtual keys, `keys` stays physical-only (Shift tap-dodge
+  `virtualClick`, analog `axis` / `setAxis`, `addLook` (writes its own `touchLookDelta` channel,
+  reset in `endFrame()` and `clear()`), `touchLook` / `lookActive`; `clear()` releases all of it.
+  `isDown` sees virtual keys, `keys` stays physical-only (Shift tap-dodge
   never triggers from the toggled Sprint). Pure stick / look / attack-repeat constants and
   `resolveTouchMode` live in `src/engine/touchMath.js` with unit tests.
-- **Player** (`src/game/player.js`): movement adds `axis`, look uses `input.lookActive` with the
-  touch gain applied at the source (`TOUCH_LOOK_GAIN = 0.0055 rad/px`), `TouchDodge` press
-  triggers the dodge, climb uses `iz > 0.35`. No touch input → numerically identical desktop path.
+- **Player** (`src/game/player.js`): movement adds `axis`; look applies `SENS` (0.0024) to
+  pointer-locked mouse deltas and `TOUCH_LOOK_GAIN` (0.0055 rad/px) to `touchLookDelta`, so a
+  touchscreen laptop in touch mode keeps desktop mouse sensitivity while finger drags use the
+  touch gain. `TouchDodge` press triggers the dodge, climb uses `iz > 0.35`. No touch input →
+  numerically identical desktop path.
 - **Touch layer** (`src/ui/touch.js`, `src/styles/touch.css`): left-42% floating joystick
   (radius 56 px, deadzone 0.25, origin clamped 72 px from edges), canvas look drag, button
   cluster Attack 88 / Jump 64 / Dodge 56 / Sprint 56 toggle, existing Skill 60 / Burst 76 moved
@@ -302,13 +305,15 @@ and the structure of `touch.js` (helpers split so the pure math is unit-testable
 - **Menus on a phone** (compact block in `src/styles/touch.css`, `screens.js` phone controls
   column): title, starter select (3 cards in one row), pause (2-column phone help, scrollable),
   travel, revive, party & stable all fit 844 × 390 and 667 × 375 without scrolling the page;
-  primary buttons ≥ 44 px. Controls help shows the third "On a phone" column on touch only.
+  primary buttons ≥ 44 px. Every touch screen pours its content inside `env(safe-area-inset-*)`
+  (cutout + home indicator), not just the HUD. Controls help shows the third "On a phone" column
+  on touch only.
 - **Phone renderer preset** (`src/engine/renderer.js`): `TOUCH_MAX_DPR = 1.25`, composer MSAA
   samples `0` on touch (desktop keeps 1.75 / 4×); shadows, bloom and grade stay. `createRenderer`
   returns `quality: 'touch' | 'full'`.
 - **Hosting**: `.github/workflows/pages.yml`, Pages enabled with `build_type: workflow`.
 
-### Measured probe results (`node tests/touch.mjs`, 23/23 local and live; 0 page errors)
+### Measured probe results (`node tests/touch.mjs`, 26/26 local and live; 0 page errors)
 
 | Check | Measured |
 |---|---|
@@ -316,26 +321,29 @@ and the structure of `touch.js` (helpers split so the pure math is unit-testable
 | Tap-through | title → starter select → playing by tapping |
 | Joystick forward | axis (0.00, 1.00), moved 3.36 m, heading error 0.0°, ring visible; release → speed 0.000 m/s |
 | Look drag | 120 px × 0.0055 → yaw −0.660 rad; 60 px × 0.0055 → pitch +0.330 rad |
+| Mouse look in touch mode | 100 px × 0.0024 → yaw −0.240, pitch −0.120; finger drag still −0.660 / +0.330 |
 | Multi-touch | move + look together: axis 1.00, yaw −0.66, speed 6.36 → 6.40 m/s after lifting the look finger |
 | Canvas tap / drag | `lastAttackAt` 0 → 0 → 0 (no attack) |
-| Attack | tap +1, hold +2 at the 0.32 s cadence, +0 after release |
+| Attack | tap +1 click / +1 attack; hold ≈ 5 clicks (1 + floor(hold ms / 320) ± 1) accepted as attacks; +0 clicks / +0 attacks after release |
 | Jump / glide | tap → air, +0.55 s vy −3.93; second tap in air → glide |
 | Dodge | state dodge, stamina 75.0 (−25), ends on ground |
 | Sprint toggle | 10.00 m/s (vs 6.41 run), stamina drains, toggles off back to run |
 | Stuck input | pause releases axis/shift/ring; drift 0.000 m; blur releases all |
 | Portrait | overlay `display:flex` + mode pause; landscape hides it; Resume → playing |
-| Skill / Burst | 1 sfx each, cooldown set, energy 0/70 |
-| Prompt pill | beacon rest tap opens travel; closes to playing |
-| Party card tap | active 0 → 1, mode playing |
+| Skill / Burst | 1 sfx each, cooldown set, energy 0/70, `touch-action: manipulation` |
+| Prompt pill | shown: role button, tabindex 0, aria-hidden false, pointer-events auto; tap opens travel and Enter on the focused pill opens it too; closes to playing |
+| Hidden prompt pill | not shown: pointer-events none, tabindex −1, aria-hidden true, `elementFromPoint` at its centre hits the canvas, not focused |
+| Party card tap | active 0 → 1, mode playing, `touch-action: manipulation` |
 | Party / Pause | open correct screen, close / Resume → playing |
-| Phone controls help | 7-row phone column on touch, absent on desktop |
+| Phone controls help | 1 of 3 columns visible (the 7-row phone column) on touch; desktop has no phone column node |
+| Safe-area insets | cutout 47 px left/right + 21 px bottom (CDP `Emulation.setSafeAreaInsetsOverride`): title, starter, pause, party, travel, revive screens pad ≥ 47/47/21 and their panels stay inside the inset rect |
 | Renderer preset | touch: dpr 1.25, samples 0, composer + bloom + shadows on, device DPR 2; `?touch=0`: quality full, dpr 1.75, no touch layer |
-| Fonts | Cinzel + Outfit loaded (7/7 faces, 7 font requests, 0 failed responses) |
+| Fonts | Cinzel + Outfit loaded; all 7 declared faces loaded, 7 font requests, 0 failed responses |
 
-Suites on the final tree: `npx vitest run` 58/58, `npx vite build` ok, `node tests/smoke.mjs`
+Suites on the final tree: `npx vitest run` 59/59, `npx vite build` ok, `node tests/smoke.mjs`
 39/39, `node tests/movement.mjs` 71/71, `node tests/perf.mjs gpu` 60 fps desktop (numbers
-unchanged), `node tests/capture.mjs` errors none, `node tests/touch.mjs` 23/23 local and
-`node tests/touch.mjs https://kentorredes.github.io/aetherwild/` 23/23 live.
+unchanged), `node tests/capture.mjs` errors none, `node tests/touch.mjs` 26/26 local and
+`node tests/touch.mjs https://kentorredes.github.io/aetherwild/` 26/26 live.
 
 ### Screenshots (`docs/screenshots/`)
 
@@ -372,3 +380,27 @@ rest differ only by live scene / animation timing (desktop UI unchanged).
   `--no-shots` skips), so probe failures are counted before the "no page errors" check.
 - A missing `/favicon.ico` is ignored by the font / failed-request check; any other HTTP ≥ 400
   fails it.
+
+### Fresh-context review fixes (Task 8)
+
+- **Prompt pill hit area / accessibility:** the pill no longer carries `interactive` (whose
+  `#ui .interactive { pointer-events: auto }` made the faded-out pill a permanent hit target and
+  tab stop). It is only clickable through `.hud[data-visible="true"] .prompt-pill.show`, starts
+  `tabindex="-1" aria-hidden="true"`, and `syncPromptA11y()` flips both (and blurs a focused pill)
+  when it hides or the HUD is hidden. Enter/Space on the focused pill and on party cards
+  activates them; the event stops propagating so Space is not also read as Jump.
+- **Per-source look deltas:** `input.addLook(dx, dy)` writes `touchLookDelta` (reset in
+  `endFrame()` and `clear()`), `mouse.dx/dy` stays mouse-only. `player.js` applies `SENS` to
+  the mouse only while `input.locked` and `TOUCH_LOOK_GAIN` to `touchLookDelta` while
+  `input.touchLook`. A touchscreen laptop therefore gets the touch layout and preset (mode
+  detection stays `maxTouchPoints > 0`, `?touch=0` opts out) but its pointer-locked mouse keeps
+  desktop sensitivity.
+- **Safe areas on every screen:** `html.touch .screen` pads by
+  `max(<floor>, env(safe-area-inset-*))`; the compact phone overrides in `touch.css` use `max()`
+  floors too, and the pause / travel / party panels use `max-height: 100%` / `height: 100%`
+  instead of `96vh` so they stay inside the bottom inset. Verified with
+  `Emulation.setSafeAreaInsetsOverride`.
+- **Tap polish:** `.act-btn` and `.pc` get `touch-action: manipulation` and a transparent tap
+  highlight on touch.
+- **CI permissions:** `pages: write` / `id-token: write` moved from top-level to the `deploy`
+  job; the `build` job only has `contents: read`.
