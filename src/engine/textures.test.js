@@ -5,6 +5,7 @@ import {
   generateSurfaceData,
   getSurface,
   clearSurfaceCache,
+  periodicFbm,
 } from './textures.js';
 
 const SIZE = 64;
@@ -91,6 +92,16 @@ describe('surface texture foundry', () => {
       const meanInterior = interior / count;
       expect(meanSeam, `${name} seam`).toBeLessThanOrEqual(2.2 * meanInterior + 0.5);
     }
+  });
+
+  it('exports a periodic noise helper for data painters', () => {
+    for (const v of [0.1, 0.35, 0.8]) {
+      expect(periodicFbm(4, 4, 9, 0, v)).toBeCloseTo(periodicFbm(4, 4, 9, 1, v), 10);
+      expect(periodicFbm(4, 6, 9, 0.3, 0)).toBeCloseTo(periodicFbm(4, 6, 9, 0.3, 1), 10);
+    }
+    const a = periodicFbm(5, 5, 3, 0.21, 0.63, 3);
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(a).toBeLessThanOrEqual(1);
   });
 
   it('caches DataTextures per name and clears on demand', () => {

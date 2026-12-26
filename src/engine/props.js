@@ -6,7 +6,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { REGIONS, REGION_BY_ID, PLAY_RADIUS, SPAWN } from '../data/regions.js';
 import { heightAt, regionAt, slopeAt, waterDepthAt } from './terrain.js';
 import { mulberry32, TAU, clamp, fbm2 } from './math.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { injectSurfaceDetail } from './detail.js';
+import { periodicFbm } from './textures.js';
 import { smooth, displace, shade, mergeParts, starPlanes, taperedTrunk } from './meshKit.js';
 
 const _m = new THREE.Matrix4();
@@ -301,6 +303,186 @@ function makePineGeo(theme, rng) {
   return mergeParts(parts);
 }
 
+// ---------- smooth rebuilt rock / ruin builders ----------
+/** Displaced smooth boulder with a flattened base and baked top-light + moss AO. */
+function makeBoulderGeo(seed, detail = 2) {
+  const geo = smooth(new THREE.IcosahedronGeometry(1, detail));
+  displace(geo, (x, y, z) => {
+    const n1 = fbm2(x * 1.25 + seed * 1.3, z * 1.25 - seed, seed, 3);
+    const n2 = fbm2(y * 1.9 + seed * 2.1, x * 1.9 + z * 1.1, seed + 9, 2);
+    const k = 0.28 * n1 + 0.11 * n2;
+    return [x * k, y * k * 0.8, z * k];
+  });
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    if (y < -0.52) p.setY(i, -0.52 + (y + 0.52) * 0.22);
+  }
+  geo.scale(1, 0.84, 1);
+  geo.computeVertexNormals();
+  return shade(geo, (x, y, z, nx, ny, nz) => {
+    const up = ny * 0.5 + 0.5;
+    const k = 0.60 + 0.36 * up + 0.10 * clamp((y + 0.7) / 1.5, 0, 1) + 0.05 * fbm2(x * 2.6, z * 2.6 + y, seed + 3, 2);
+    const moss = clamp((ny - 0.38) / 0.42, 0, 1) * 0.5;
+    const r = k * (1 - moss * 0.30);
+    const g = k * (1 + moss * 0.10);
+    const b = k * (1 - moss * 0.42);
+    return [r, g, b];
+  });
+}
+
+const stoneShade = (geo, height, seed) => shade(geo, (x, y, z, nx, ny, nz) => {
+  const k = 0.68 + 0.16 * clamp(y / height, 0, 1) + 0.16 * (ny * 0.5 + 0.5)
+    + 0.05 * fbm2(x * 1.7 + seed, z * 1.7 + y, seed, 2);
+  return [k, k * 0.99, k * 0.955];
+});
+
+/**
+ * Smooth fluted ruin column (lathe profile with plinth, entasis shaft, capital).
+ * `broken: true` cuts the shaft at a jagged weathered top.
+ */
+function makeColumnGeo({ broken = false, seed = 1 } = {}) {
+  const cut = broken ? 2.25 + (seed % 3) * 0.32 : 4.4;
+  const profile = [
+    [0.66, 0.0], [0.66, 0.2], [0.57, 0.3], [0.54, 0.46],
+    [0.47, 0.58], [0.45, 1.5], [0.42, 2.6], [0.40, 3.4], [0.385, 4.0],
+    [0.47, 4.1], [0.57, 4.22], [0.60, 4.4],
+  ];
+  const pts = [];
+  for (const [r, y] of profile) {
+    if (y <= cut) pts.push(new THREE.Vector2(r, y));
+  }
+  if (broken) {
+    const last = pts[pts.length - 1];
+    if (last.y < cut - 0.05) pts.push(new THREE.Vector2(last.x - 0.01, cut));
+  }
+  const geo = new THREE.LatheGeometry(pts, 24);
+  geo.deleteAttribute('uv');
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const rr = Math.hypot(x, z);
+    if (rr > 0.3 && y > 0.62 && y < cut - 0.2) {
+      // Fluting: eight soft lobes carved into the shaft.
+      const ang = Math.atan2(z, x);
+      const k = 1 + 0.045 * Math.cos(ang * 8);
+      p.setX(i, x * k);
+      p.setZ(i, z * k);
+    }
+    if (broken && y >= cut - 0.02 && rr > 0.2) {
+      const ang = Math.atan2(z, x);
+      p.setY(i, y + 0.42 * fbm2(Math.cos(ang) * 1.8 + seed, Math.sin(ang) * 1.8, seed, 2) - 0.16);
+    }
+  }
+  p.needsUpdate = true;
+  geo.computeVertexNormals();
+  return stoneShade(geo, broken ? cut + 0.4 : 4.4, seed);
+}
+
+/** Beveled ruin cap / fallen block. */
+function makeCapGeo() {
+  const geo = new RoundedBoxGeometry(1.4, 0.34, 1.4, 2, 0.07);
+  geo.translate(0, 0.17, 0);
+  geo.deleteAttribute('uv');
+  return stoneShade(geo, 0.34, 5);
+}
+
+const _crystalMats = new Map();
+/** Smooth glossy crystal material with a strong element-neutral fresnel emissive rim. */
+function makeCrystalMat(hex, roughness, metalness, emissiveIntensity) {
+  const key = `${hex}:${roughness}:${metalness}:${emissiveIntensity}`;
+  if (_crystalMats.has(key)) return _crystalMats.get(key);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness, metalness, emissive: new THREE.Color(hex), emissiveIntensity,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      vec3 awVd = normalize( vViewPosition );
+      float awFres = pow( 1.0 - clamp( dot( awVd, normal ), 0.0, 1.0 ), 2.3 );
+      totalEmissiveRadiance += vec3( 0.78, 0.90, 1.0 ) * awFres * 0.75;`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'aw-crystal-fresnel';
+  _crystalMats.set(key, mat);
+  return mat;
+}
+
+/** Seamless glowing magma-crack tile for lava planes (animated by scrolling map offset). */
+function makeLavaTexture() {
+  const size = 96;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const m = periodicFbm(3, 4, 7001, u, v, 4);
+      const hot = periodicFbm(8, 8, 7002, u, v, 3);
+      const vein = clamp((m - 0.46) / 0.2, 0, 1);
+      const core = clamp((hot - 0.42) / 0.3, 0, 1);
+      const a = Math.min(1, vein * (0.5 + 0.6 * core));
+      const r = Math.min(1, 0.95 * vein);
+      const g = Math.min(1, (0.28 + 0.6 * core) * vein);
+      const b = Math.min(1, (0.04 + 0.3 * core * core) * vein);
+      const i = (y * size + x) * 4;
+      data[i] = Math.round(r * 255);
+      data[i + 1] = Math.round(g * 255);
+      data[i + 2] = Math.round(b * 255);
+      data[i + 3] = Math.round(a * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Painted reed stalks (white-ish so instance colour tints them). */
+function makeReedTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 64, 128);
+  const stalks = [[10, 0.8, 0.3], [20, 1.0, -0.2], [30, 0.86, 0.18], [40, 1.04, -0.3], [50, 0.9, 0.26], [56, 0.74, -0.14]];
+  for (const [sx, k, bend] of stalks) {
+    const tipX = sx + bend * 34;
+    const tipY = 128 - 116 * k;
+    const grad = g.createLinearGradient(0, 128, 0, tipY);
+    grad.addColorStop(0, 'rgb(150,170,132)');
+    grad.addColorStop(0.5, 'rgb(214,232,190)');
+    grad.addColorStop(1, 'rgb(246,252,226)');
+    g.strokeStyle = grad;
+    g.lineWidth = 3.4;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(sx, 130);
+    g.quadraticCurveTo(sx + bend * 8, 70, tipX, tipY);
+    g.stroke();
+    if (k > 0.84) {
+      // Cattail seed head near the tip.
+      g.strokeStyle = 'rgb(150,112,84)';
+      g.lineWidth = 6.5;
+      g.beginPath();
+      g.moveTo(tipX - bend * 3, tipY + 16);
+      g.lineTo(tipX - bend * 1.5, tipY + 36);
+      g.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 /** Dead tree: gnarled leaning trunk plus three kinked limbs merged into one geometry. */
 function makeDeadGeo(rng) {
   const trunk = shadeBark(taperedTrunk({ height: 3.5, rBottom: 0.42, rTop: 0.09, radial: 8, rings: 7, flare: 0.55, bend: 0.28 }), 3.5);
@@ -422,12 +604,48 @@ export function createProps(scene) {
       if (scale > 0.85) colliders.push({ x: pt.x, z: pt.z, r: 0.78 * scale });
     }
   }
-  const rockItems = rocks.map((r) => ({ x: r.pt.x, y: r.pt.y + r.scale * 0.25, z: r.pt.z, sx: r.scale * 1.1, sy: r.scale * r.sy, sz: r.scale * 1.05, rx: r.rx, rz: r.rz, ry: r.ry, color: r.color }));
+  // Three smooth boulder variants in separate instanced batches; small satellite rocks and
+  // pebbles share one lighter pebble variant so the triangle budget stays lean.
+  const boulderItems = [[], [], []];
+  rocks.forEach((r, i) => {
+    const vi = i % 3;
+    boulderItems[vi].push({ x: r.pt.x, y: r.pt.y + r.scale * 0.2, z: r.pt.z, sx: r.scale * 1.1, sy: r.scale * r.sy, sz: r.scale * 1.05, rx: r.rx, rz: r.rz, ry: r.ry, color: r.color });
+    if (r.scale > 0.8) {
+      const extra = 1 + Math.floor(rng() * 2);
+      for (let k = 0; k < extra; k++) {
+        const a = rng() * TAU;
+        const d = r.scale * (0.85 + rng() * 0.45);
+        const x = r.pt.x + Math.cos(a) * d;
+        const z = r.pt.z + Math.sin(a) * d;
+        if (waterDepthAt(x, z) > 0.05) continue;
+        const ss = r.scale * (0.3 + rng() * 0.24);
+        const reg = REGION_BY_ID[regionAt(x, z)];
+        boulderItems[(vi + 1 + k) % 3].push({
+          x, y: heightAt(x, z) + ss * 0.16, z,
+          sx: ss * (0.9 + rng() * 0.4), sy: ss * (0.62 + rng() * 0.4), sz: ss * (0.9 + rng() * 0.4),
+          rx: (rng() - 0.5) * 0.5, rz: (rng() - 0.5) * 0.5, ry: rng() * TAU,
+          color: rgbFrom(reg.palette.rock, 0.82 + rng() * 0.4),
+        });
+      }
+    }
+  });
+  const pebbleItems = [];
   for (const reg of REGIONS) {
     const count = { heartfield: 22, mirrormere: 26, frostspine: 24, cindercrag: 22, stormreach: 18, ruinhollow: 16 }[reg.id] || 0;
     for (const pt of scatterInRegion(reg.id, count, { maxSlope: 0.6 })) {
       const s = 0.1 + rng() * 0.2;
-      rockItems.push({ x: pt.x, y: pt.y + s * 0.2, z: pt.z, sx: s * (0.9 + rng() * 0.5), sy: s * (0.6 + rng() * 0.4), sz: s * (0.9 + rng() * 0.5), rx: (rng() - 0.5) * 0.7, rz: (rng() - 0.5) * 0.7, ry: rng() * TAU, color: rgbFrom(reg.palette.rock, 0.84 + rng() * 0.4) });
+      pebbleItems.push({ x: pt.x, y: pt.y + s * 0.16, z: pt.z, sx: s * (0.9 + rng() * 0.5), sy: s * (0.6 + rng() * 0.4), sz: s * (0.9 + rng() * 0.5), rx: (rng() - 0.5) * 0.7, rz: (rng() - 0.5) * 0.7, ry: rng() * TAU, color: rgbFrom(reg.palette.rock, 0.84 + rng() * 0.4) });
+      // A second, smaller chip beside some pebbles.
+      if (rng() < 0.55) {
+        const off = s * (1.1 + rng() * 0.5);
+        const ang = rng() * TAU;
+        const x = pt.x + Math.cos(ang) * off;
+        const z = pt.z + Math.sin(ang) * off;
+        if (waterDepthAt(x, z) <= 0.04 && slopeAt(x, z) <= 0.6) {
+          const s2 = s * (0.55 + rng() * 0.3);
+          pebbleItems.push({ x, y: heightAt(x, z) + s2 * 0.15, z, sx: s2, sy: s2 * 0.8, sz: s2, rx: (rng() - 0.5) * 0.7, rz: (rng() - 0.5) * 0.7, ry: rng() * TAU, color: rgbFrom(reg.palette.rock, 0.84 + rng() * 0.4) });
+        }
+      }
     }
   }
 
@@ -482,6 +700,7 @@ export function createProps(scene) {
 
   // ---------- Ruinhollow pillars + arches + fallen rubble ----------
   const pillarItems = [];
+  const brokenPillarItems = [];
   const capItems = [];
   const archGroups = [];
   {
@@ -496,10 +715,14 @@ export function createProps(scene) {
         const z = ring.z + Math.sin(a) * ring.r;
         if (waterDepthAt(x, z) > 0 || regionAt(x, z) !== 'ruinhollow') continue;
         const broken = rng() < 0.4;
-        const h = broken ? 0.45 + rng() * 0.35 : 0.85 + rng() * 0.3;
+        const h = 0.85 + rng() * 0.3;
         const y = heightAt(x, z) - 0.25;
-        pillarItems.push({ x, y, z, sx: 0.9, sy: h, sz: 0.9, ry: a, color: tint('#b0a892', rng, 0.1) });
-        if (!broken) capItems.push({ x, y: y + 4.4 * h, z, sx: 0.95, sy: 1, sz: 0.95, ry: a, color: tint('#c4bba2', rng, 0.08) });
+        if (broken) {
+          brokenPillarItems.push({ x, y: y + 0.1, z, sx: 0.9, sy: 0.82 + rng() * 0.24, sz: 0.9, ry: a, color: tint('#aaa28c', rng, 0.1) });
+        } else {
+          pillarItems.push({ x, y, z, sx: 0.9, sy: h, sz: 0.9, ry: a, color: tint('#b6ad95', rng, 0.1) });
+          capItems.push({ x, y: y + 4.4 * h, z, sx: 0.95, sy: 1, sz: 0.95, ry: a, color: tint('#c9c0a6', rng, 0.08) });
+        }
         colliders.push({ x, z, r: 0.75 });
       }
     }
@@ -534,13 +757,13 @@ export function createProps(scene) {
     ),
     'leaf',
   );
-  const rockMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, flatShading: true }), 'rock');
-  const ruinMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), 'ruin');
+  const rockMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true }), 'rock');
+  const stoneMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, vertexColors: true }), 'stone');
   const crystalMats = {
-    frost: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.05, flatShading: true, emissive: new THREE.Color('#3aa8d8'), emissiveIntensity: 0.55 }),
-    volt: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.05, flatShading: true, emissive: new THREE.Color('#7a45d8'), emissiveIntensity: 0.6 }),
-    ember: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.05, flatShading: true, emissive: new THREE.Color('#d8541c'), emissiveIntensity: 0.7 }),
-    stone: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.1, flatShading: true, emissive: new THREE.Color('#c89030'), emissiveIntensity: 0.55 }),
+    frost: makeCrystalMat('#3ab4ea', 0.22, 0.06, 0.62),
+    volt: makeCrystalMat('#8a52ee', 0.22, 0.06, 0.66),
+    ember: makeCrystalMat('#ec6422', 0.26, 0.06, 0.74),
+    stone: makeCrystalMat('#d8a03a', 0.24, 0.1, 0.6),
   };
 
   const trunkGeo = shadeBark(taperedTrunk({ height: 3.0, rBottom: 0.34, rTop: 0.19, radial: 10, rings: 6, flare: 0.7 }), 3.0);
@@ -549,14 +772,21 @@ export function createProps(scene) {
   const pineTrunkGeo = shadeBark(taperedTrunk({ height: 2.6, rBottom: 0.25, rTop: 0.11, radial: 8, rings: 5, flare: 0.5, bend: 0.03 }), 2.6);
   const pineGeos = { frost: makePineGeo('frost', rng), storm: makePineGeo('storm', rng) };
   const deadGeo = makeDeadGeo(rng);
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  const octaGeo = new THREE.OctahedronGeometry(0.5, 0).scale(1, 2.5, 1).translate(0, 1.05, 0);
-  const shardGeo = new THREE.ConeGeometry(0.42, 2.2, 5).translate(0, 1.1, 0);
+  const boulderGeos = [makeBoulderGeo(3), makeBoulderGeo(17), makeBoulderGeo(41)];
+  const pebbleGeo = makeBoulderGeo(73, 1);
+  const octaGeo = smooth(new THREE.OctahedronGeometry(0.5, 1)).scale(1, 2.4, 1).translate(0, 1.05, 0);
+  const shardGeo = smooth(new THREE.OctahedronGeometry(0.44, 1)).scale(0.85, 3.1, 0.85).translate(0, 1.25, 0);
   const lavaGeo = new THREE.PlaneGeometry(3.6, 0.62).rotateX(-Math.PI / 2);
-  const reedGeo = shade(new THREE.ConeGeometry(0.07, 1.15, 4).translate(0, 0.575, 0), () => [1, 1, 1]);
-  const pillarGeo = new THREE.BoxGeometry(1.0, 4.4, 1.0).translate(0, 2.2, 0);
-  const capGeo = new THREE.BoxGeometry(1.4, 0.34, 1.4).translate(0, 0.17, 0);
-  const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff7a2a, toneMapped: false, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false });
+  const lavaTex = makeLavaTexture();
+  const lavaMat = new THREE.MeshBasicMaterial({ map: lavaTex, transparent: true, opacity: 0.96, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false });
+  const reedGeo = starPlanes(0.52, 1.25, 3);
+  const reedMat = applyUpNormals(applyWind(
+    new THREE.MeshStandardMaterial({ map: makeReedTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.9, metalness: 0, color: 0xffffff }),
+    { key: 'aw-reed-wind', strength: 0.14, speed: 1.4, heightRef: 1.25 },
+  ));
+  const pillarGeo = makeColumnGeo({ broken: false });
+  const brokenPillarGeo = makeColumnGeo({ broken: true, seed: 3 });
+  const capGeo = makeCapGeo();
 
   const add = (m) => { scene.add(m); return m; };
 
@@ -570,19 +800,21 @@ export function createProps(scene) {
     }
   }
   if (deadItems.length) add(makeInstanced(deadGeo, barkMat, deadItems));
-  if (rockItems.length) add(makeInstanced(rockGeo, rockMat, rockItems));
+  for (let i = 0; i < 3; i++) {
+    if (boulderItems[i].length) add(makeInstanced(boulderGeos[i], rockMat, boulderItems[i]));
+  }
+  if (pebbleItems.length) add(makeInstanced(pebbleGeo, rockMat, pebbleItems));
   for (const g of crystalGroups) {
     if (!g.items.length) continue;
     add(makeInstanced(g.def.geo === 'shard' ? shardGeo : octaGeo, crystalMats[g.def.mat], g.items, { receiveShadow: false }));
   }
   if (lavaItems.length) add(makeInstanced(lavaGeo, lavaMat, lavaItems, { castShadow: false }));
-  if (reedItems.length) add(makeInstanced(reedGeo, leafMat, reedItems, { castShadow: false }));
-  if (pillarItems.length) {
-    add(makeInstanced(pillarGeo, ruinMat, pillarItems));
-    add(makeInstanced(capGeo, ruinMat, capItems));
-  }
-  const archMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: '#b8b09a', roughness: 0.9, flatShading: true }), 'ruin');
-  const archGeo = new THREE.TorusGeometry(2.5, 0.42, 6, 16, Math.PI);
+  if (reedItems.length) add(makeInstanced(reedGeo, reedMat, reedItems, { castShadow: false }));
+  if (pillarItems.length) add(makeInstanced(pillarGeo, stoneMat, pillarItems));
+  if (brokenPillarItems.length) add(makeInstanced(brokenPillarGeo, stoneMat, brokenPillarItems));
+  if (capItems.length) add(makeInstanced(capGeo, stoneMat, capItems));
+  const archMat = injectSurfaceDetail(new THREE.MeshStandardMaterial({ color: '#c6bca2', roughness: 0.88 }), 'stone');
+  const archGeo = new THREE.TorusGeometry(2.5, 0.42, 10, 28, Math.PI);
   for (const a of archGroups) {
     const arch = new THREE.Mesh(archGeo, archMat);
     arch.position.set(a.x, a.y + 4.35, a.z);
@@ -671,6 +903,7 @@ export function createProps(scene) {
 
   function update(dt, playerPos, time = 0) {
     windUniform.value = time;
+    lavaTex.offset.set(time * 0.11, time * 0.035);
     if (Math.hypot(playerPos.x - grassCenter.x, playerPos.z - grassCenter.z) > 12) scatterGrass(playerPos.x, playerPos.z);
   }
 

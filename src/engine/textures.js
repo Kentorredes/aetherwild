@@ -70,6 +70,11 @@ function pfbm(px, py, seed, u, v, octaves = 4, gain = 0.5) {
   return sum / norm;
 }
 
+/** Periodic fbm exposed for data painters (lava, reeds). Wraps on u, v in [0, 1). Returns 0..1. */
+export function periodicFbm(px, py, seed, u, v, octaves = 3) {
+  return pfbm(px, py, seed, u, v, octaves);
+}
+
 /** Stretched fbm: px cells across u, py cells across v (anisotropic streaks). */
 function streak(px, py, seed, u, v, octaves = 3, gain = 0.5) {
   return pfbm(px, py, seed, u, v, octaves, gain);
