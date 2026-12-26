@@ -22,7 +22,7 @@ All creatures, element names, reaction names, world names and UI are original. N
 
 ## 3. Non-goals
 
-- No gacha, wishes, quest log, NPC dialogue, shops, multiplayer, mobile/touch controls, or save/load across sessions (session lives in memory; a reload starts fresh).
+- No gacha, wishes, quest log, NPC dialogue, shops, multiplayer, mobile/touch controls, or save/load across sessions (session lives in memory; a reload starts fresh). *Amended 2026-12-25:* touch controls and online play were added in a follow-up — the game is public at <https://kentorredes.github.io/aetherwild/> and fully playable on a phone in landscape; see `docs/superpowers/specs/2026-12-25-aetherwild-mobile-touch-design.md`.
 - No external 3D models, textures, fonts-as-files-from-CDN, or audio files. Everything is procedural: Three.js geometry, canvas/generated textures, bundled web fonts, WebAudio synthesis.
 - No hand-sculpted anime art. Creatures are stylized low-poly models assembled by a parameterized builder.
 - No procedural infinite world — one hand-tuned landscape with seeded noise.

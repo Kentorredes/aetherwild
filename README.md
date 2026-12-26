@@ -36,6 +36,22 @@ Open the dev or preview URL in a desktop browser, click **Begin Journey**, pick 
 | `Esc` | Pause / close the current menu |
 | `M` | Mute / unmute audio |
 
+**On a phone** (landscape only; open the game in a phone browser and touch controls appear automatically — add `?touch=1` to force them or `?touch=0` to hide them):
+
+| Touch | Action |
+|---|---|
+| Drag anywhere on the left side | Floating joystick — move |
+| Drag on the right side of the world | Look around (a tap or drag never attacks) |
+| Attack (big button, bottom-right) | Attack combo; hold to keep attacking |
+| Jump / Dodge | Jump (tap again in the air to glide) / Dodge dash |
+| Sprint | Tap to toggle sprint on or off |
+| Skill / Burst | Elemental skill / burst (right-hand cluster) |
+| Tap the prompt pill | Interact (beacon, chest) or throw a capture orb |
+| Tap a party card | Swap the active companion |
+| Party / Pause (top-right) | Party & Stable menu / pause menu |
+
+Menus are tap-driven on a phone-sized landscape screen, and holding the phone upright shows a "rotate your phone" overlay and pauses the game. Touch devices render at a 1.25 pixel-ratio cap without composer MSAA (shadows and bloom stay); desktop output is unchanged.
+
 Traversal is per species: run speed is the active companion's Speed stat and sprinting multiplies it by that species' sprint factor (Cindercub baseline: 6.4 m/s run, 10.0 m/s sprint), while acceleration, braking, turning, jump height, glide, climb, swim and dodge each follow the creature's own handling profile — a Runewarden carries real weight through a turn, a Sparkit changes direction almost on the spot. Wild creatures move on the same principles, with per-species inertia and turn rates.
 
 ## Movement traits
@@ -96,17 +112,20 @@ Dodge distances are the ideal 0.35 s falloff from the profile's dodge speed (in-
 | `node tests/capture.mjs [url] [prefix]` | Dev tool (dev server running): regenerates the `docs/screenshots/15-*.png` visual-QA shots (override the file prefix with the third argument) |
 | `node tests/perf.mjs` | Dev tool (dev server running): prints draw calls, triangles and frame time per scene |
 | `node tests/movement.mjs [url]` | Dev tool (dev server running): per-species handling probe — measures acceleration, stop distance, jump peak, reversal, sprint, dodge, glide-sink swap and wild-creature inertia in-engine and checks them against the design table |
+| `node tests/touch.mjs [url]` | Mobile touch probe (Playwright phone emulation, CDP multi-touch): 23 checks covering touch layer detection, joystick, look drag, multi-touch, attack / jump / dodge / sprint, skill / burst, prompt and party taps, menus, stuck-input release, portrait overlay, phone renderer preset and font loading. No URL → local dev server; pass `https://kentorredes.github.io/aetherwild/` for the live site. Captures `docs/screenshots/mobile-*.png` unless `--no-shots` is passed |
 
 The smoke test walks the full loop in a real browser: boot → starter select → keyboard traversal and swimming → border clamp → the reaction table → capture and the double-throw guard → overflow to the Stable → party menu levelling and swapping → Beacon awaken, rest and fast travel → pause on pointer-lock loss with a frozen simulation → party wipe and revive → reload with fresh state. It writes step screenshots to `docs/screenshots/smoke-*.png`.
 
 ## Tech stack
 
 - [Vite](https://vite.dev) + vanilla ES modules, no UI framework, no TypeScript.
-- [Three.js](https://threejs.org) renderer with ACES tone mapping, a custom `EffectComposer` (RenderPass + subtle UnrealBloom + a display-space grade pass with vignette and dither), 4× MSAA on hardware GPUs, and a 1.75 device-pixel-ratio cap.
+- [Three.js](https://threejs.org) renderer with ACES tone mapping, a custom `EffectComposer` (RenderPass + subtle UnrealBloom + a display-space grade pass with vignette and dither), 4× MSAA on hardware GPUs, and a 1.75 device-pixel-ratio cap. Touch devices get a lighter preset: a 1.25 pixel-ratio cap and no composer MSAA (shadows, bloom and grade stay); `createRenderer` reports `quality: 'touch' | 'full'`.
+- Touch controls are a thin DOM layer (`src/ui/touch.js`, `src/styles/touch.css`) over the existing input object: it feeds virtual keys, virtual clicks, an analog move axis and look deltas into `src/engine/input.js`, so keyboard / mouse / gameplay code reads the same codes and the desktop path is numerically unchanged. Pure constants and mapping helpers live in `src/engine/touchMath.js` (`vitest`). Touch mode is detected from touch hardware (`?touch=1` / `?touch=0` override).
 - Everything visual is procedural: no external art assets. Surface richness comes from a small painted-card and noise-detail pipeline generated at boot (see `src/engine/props.js` and `src/engine/detail.js`): alpha-tested grass/reed/flower cards with wind sway, a single seamless noise tile sampled in world space on terrain, bark, foliage, rock and ruins, vertex-coloured trail/snow/wet-shore blending, a shader water surface with sky reflection and sun glitter, and instanced cloud sheets.
 - WebAudio synthesis for all music (region-keyed generative pads, plucks and arps) and 28 SFX recipes.
 - Creatures handle per species. `src/game/handling.js` holds one pure movement profile per species (acceleration, braking, turn rate, air control, sprint factor, jump peak and gravity, glide forward/sink, climb, swim, dodge speed, footstep interval). The player controller reads the active creature's profile fresh every frame, so swapping mid-glide or mid-air changes the handling immediately; wild creatures use the same profiles for acceleration, braking, turn rate and idle wander speed instead of stepping toward targets. Motion coupling is animation-only: the creature model banks into turns, pitches with speed changes and compresses on landing (`src/game/creatureModel.js`), and rigs blend their gait continuously with actual speed.
-- Vitest for unit tests, Playwright (Chromium, SwiftShader-capable) for the smoke test and screenshots.
+- Vitest for unit tests, Playwright (Chromium, SwiftShader-capable) for the smoke test, the mobile touch probe and screenshots.
+- **Hosting / deployment:** the game is public at <https://kentorredes.github.io/aetherwild/> from the public repository [`Kentorredes/aetherwild`](https://github.com/Kentorredes/aetherwild). Every push to `main` runs `.github/workflows/pages.yml` on GitHub Actions: `npm ci` → `npx vitest run` → `npm run build` → `actions/upload-pages-artifact` (`dist/`) → `actions/deploy-pages` to GitHub Pages. The build is fully relative (`base: './'`), so `dist/` also works from any subpath.
 
 ## Project layout
 
@@ -116,20 +135,26 @@ public/fonts/            bundled Cinzel + Outfit web fonts
 public/favicon.svg
 src/
   main.js                boot, context, frame loop, modes, debug hooks
-  styles/                base tokens, HUD, screens
+  styles/                base tokens, HUD, screens, touch (touch layer + compact phone menus)
   data/                  elements, species, regions
-  engine/                renderer, terrain, water, sky, props, detail, particles, input, audio, math
+  engine/                renderer (desktop + phone preset), terrain, water, sky, props, detail,
+                         particles, input (keyboard / mouse / virtual touch), audio, math,
+                         touchMath (pure touch constants + mapping helpers)
   game/                  state, creature, handling (per-species movement profiles), player,
                          traversal, playerCombat, skills, reactions (reaction table), combat,
                          enemy, projectiles, capture (+captureSystem), worldObjects,
                          creatureModel
-  ui/                    hud, screens, worldLabels, minimap, icons, dom
+  ui/                    hud, screens, touch (joystick, look, button cluster, rotate overlay),
+                         worldLabels, minimap, icons, dom
+.github/workflows/
+  pages.yml              CI: vitest + build, deploy dist/ to GitHub Pages on every push to main
 docs/
-  superpowers/specs/     design spec
-  superpowers/plans/     implementation plan
-  screenshots/           captured verification screenshots
+  superpowers/specs/     design specs (game, mobile touch controls & online play)
+  superpowers/plans/     implementation plans
+  screenshots/           captured verification screenshots (desktop 15-*, smoke-*, mobile-*)
 tests/
   smoke.mjs              end-to-end smoke test (npm run smoke)
+  touch.mjs              mobile touch probe (Playwright phone emulation + CDP multi-touch)
   capture.mjs            dev tool: regenerates the 1440x900 docs/screenshots/15-*.png QA shots
   perf.mjs               dev tool: logs draw calls, triangles and frame time per scene
   movement.mjs           dev tool: per-species handling probe (checks handling against the design table)
