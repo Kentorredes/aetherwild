@@ -1,8 +1,10 @@
 // Procedural surface-detail material engine. Wraps MeshStandardMaterials with generated surface
 // sets from textures.js: samples height (R), roughness (G), pattern (B) and mask (A) in world /
 // object space, modulates albedo and roughness, and perturbs the shading normal from the height
-// gradient (triplanar for props, planar world-XZ for terrain). Composes with any existing
-// onBeforeCompile (wind sway, up-facing normals) and adds no draw calls.
+// gradient (triplanar for props, planar world-XZ for terrain). Composes with a pre-existing
+// onBeforeCompile (e.g. wind sway) and adds no draw calls. It replaces `normal` after
+// `normal_fragment_maps`, so a material should use either this detail normal or an up-normal
+// hook that writes `normal` in `normal_fragment_begin` — not both.
 import { getSurface } from './textures.js';
 
 const CANONICAL = { ruin: 'stone' };
@@ -29,13 +31,9 @@ const TERRAIN_BIND = `
 
 const VERT_DECL = `varying vec3 vAwWorld;
 varying vec3 vAwWorldNormal;
-varying vec3 vAwObjPos;
-varying vec3 vAwObjNormal;
 `;
 
 const VERT_BODY = `
-    vAwObjPos = transformed;
-    vAwObjNormal = objectNormal;
     vec4 awWp = vec4( transformed, 1.0 );
     #ifdef USE_INSTANCING
       awWp = instanceMatrix * awWp;
@@ -52,8 +50,6 @@ const VERT_BODY = `
 const FRAG_DECL = `uniform sampler2D uAwSurf;
 varying vec3 vAwWorld;
 varying vec3 vAwWorldNormal;
-varying vec3 vAwObjPos;
-varying vec3 vAwObjNormal;
 
 vec3 awTriWeights( vec3 n ) {
   vec3 w = pow( abs( n ), vec3( 4.0 ) );
@@ -79,12 +75,6 @@ vec3 awTriGrad( vec3 p, vec3 w, float eps ) {
   float hzx = texture2D( uAwSurf, uz + vec2( eps, 0.0 ) ).r - hz;
   float hzy = texture2D( uAwSurf, uz + vec2( 0.0, eps ) ).r - hz;
   return w.x * vec3( 0.0, hxy, hxz ) + w.y * vec3( hyx, 0.0, hyz ) + w.z * vec3( hzx, hzy, 0.0 );
-}
-vec3 awPlanarGrad( vec2 q, float eps ) {
-  float h0 = texture2D( uAwSurf, q ).r;
-  float hx = texture2D( uAwSurf, q + vec2( eps, 0.0 ) ).r;
-  float hz = texture2D( uAwSurf, q + vec2( 0.0, eps ) ).r;
-  return vec3( hx - h0, 0.0, hz - h0 );
 }
 `;
 
@@ -286,7 +276,9 @@ function applyDetail(shader, mode, body, surfName) {
  * Adds procedural surface detail to a MeshStandardMaterial.
  * mode: 'terrain' | 'bark' | 'leaf' | 'rock' | 'stone' | 'wood' | 'metal' ('ruin' aliases 'stone').
  * opts: { scale = 1, strength = 1, tint = 1 }.
- * Composes with an existing onBeforeCompile and keeps a distinct program cache key per mode.
+ * Composes with an existing onBeforeCompile and keeps a distinct program cache key per mode and
+ * per baked option set (scale/strength/tint are compiled into the shader body, so two materials
+ * with different options must not share a Three.js program).
  */
 export function injectSurfaceDetail(material, mode, opts = {}) {
   const canonical = CANONICAL[mode] || mode;
@@ -305,7 +297,7 @@ export function injectSurfaceDetail(material, mode, opts = {}) {
     applyDetail(shader, canonical, body, surfName);
   };
   material.customProgramCacheKey = function customProgramCacheKey() {
-    return `${prevKey.call(this)}|aw-surf-${canonical}`;
+    return `${prevKey.call(this)}|aw-surf-${canonical}|s${options.scale}|n${options.strength}|t${options.tint}`;
   };
   material.needsUpdate = true;
   return material;

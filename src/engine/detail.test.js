@@ -43,15 +43,14 @@ describe('surface detail material engine', () => {
       injectSurfaceDetail(mat, mode);
       const shader = compile(mat);
       expect(shader.vertexShader).toContain('vAwWorld');
-      expect(shader.vertexShader).toContain('vAwObjPos');
       expect(shader.vertexShader).toContain('vAwWorldNormal');
+      expect(shader.vertexShader).not.toContain('vAwObjPos');
       expect(shader.uniforms.uAwSurf.value).toBeTruthy();
       expect(shader.fragmentShader).toContain('uAwSurf');
       expect(shader.fragmentShader).toContain('normal = normalize( ( viewMatrix * vec4( awNw, 0.0 ) ).xyz );');
       expect(shader.fragmentShader).toContain('roughnessFactor = clamp( roughnessFactor + awRough');
       expect(shader.fragmentShader).toContain('awNw = normalize( awN -');
       expect(shader.fragmentShader).toContain('awTriWeights');
-      expect(shader.fragmentShader).toContain('awPlanarGrad');
       expect(mat.customProgramCacheKey()).toContain(`aw-surf-${mode}`);
     }
   });
@@ -66,6 +65,20 @@ describe('surface detail material engine', () => {
     expect(b).not.toBe(a);
     expect(b).toContain('1.5000'); // strength 0.25 * rock normal gain 6
     expect(b).toContain('0.0000'); // tint 0 bakes to zero
+    // Options are baked into the shader body, so they must also split the program cache key.
+    expect(tuned.customProgramCacheKey()).not.toBe(base.customProgramCacheKey());
+    expect(tuned.customProgramCacheKey()).toContain('aw-surf-rock');
+  });
+
+  it('shares a program cache key between materials with the same mode and options', () => {
+    const a = new THREE.MeshStandardMaterial();
+    const b = new THREE.MeshStandardMaterial();
+    injectSurfaceDetail(a, 'stone', { scale: 2 });
+    injectSurfaceDetail(b, 'stone', { scale: 2, strength: 1, tint: 1 });
+    expect(a.customProgramCacheKey()).toBe(b.customProgramCacheKey());
+    const c = new THREE.MeshStandardMaterial();
+    injectSurfaceDetail(c, 'stone', { scale: 3 });
+    expect(c.customProgramCacheKey()).not.toBe(a.customProgramCacheKey());
   });
 
   it('composes with a pre-existing onBeforeCompile and cache key', () => {
@@ -81,7 +94,7 @@ describe('surface detail material engine', () => {
     expect(ranPrev).toBe(true);
     expect(shader.uniforms.uPrev.value).toBe(1);
     expect(shader.uniforms.uAwSurf.value).toBeTruthy();
-    expect(mat.customProgramCacheKey()).toBe('prev-key|aw-surf-leaf');
+    expect(mat.customProgramCacheKey()).toBe('prev-key|aw-surf-leaf|s1|n1|t1');
   });
 
   it('terrain mode binds the layered surface sets and layer varyings', () => {

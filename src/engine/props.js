@@ -313,7 +313,8 @@ function makeLimbGeo() {
   return shadeBark(g, 1.9);
 }
 
-/** One drooping, irregular-rim pine tier. Rows run bottom (rim) to top (small ring) for outward normals. */
+/** One drooping, irregular-rim pine tier. Rows run from the top (small ring, r = 0) down to the rim;
+ *  triangle winding faces outward/up so `computeVertexNormals()` yields outward, upward-facing normals. */
 function makePineTier({ radius, topY, rimY, radial = 10, rows = 4, seed = 1 }) {
   const positions = new Float32Array(rows * radial * 3);
   for (let r = 0; r < rows; r++) {
@@ -339,7 +340,7 @@ function makePineTier({ radius, topY, rimY, radial = 10, rows = 4, seed = 1 }) {
       const b = r * radial + ((c + 1) % radial);
       const d = (r + 1) * radial + c;
       const e = (r + 1) * radial + ((c + 1) % radial);
-      indices.push(a, d, b, b, d, e);
+      indices.push(a, b, d, b, e, d);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -682,7 +683,8 @@ export function createProps(scene) {
   const deadItems = dead.map((d) => ({ x: d.pt.x, y: d.pt.y - 0.1, z: d.pt.z, sx: d.scale, sy: d.scale, sz: d.scale, ry: d.ry, rz: d.lean, color: tint('#74574a', rng, 0.18) }));
   for (const d of dead) colliders.push({ x: d.pt.x, z: d.pt.z, r: 0.38 * d.scale });
 
-  // ---------- Rocks (+ pebbles folded into the same instanced batch; 234 total <= 250 cap) ----------
+  // ---------- Rocks: 106 base boulders + 119 satellites = 225 across three instanced batches;
+  // pebbles add 128 base + 57 chips = 185 in one lighter batch (410 rocks/pebbles in total) ----------
   const rocks = [];
   for (const reg of REGIONS) {
     const count = { heartfield: 8, mirrormere: 12, frostspine: 26, cindercrag: 26, stormreach: 20, ruinhollow: 14 }[reg.id] || 0;
@@ -842,7 +844,9 @@ export function createProps(scene) {
   const leafMat = injectSurfaceDetail(
     applyWind(
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, vertexColors: true, side: THREE.DoubleSide }),
-      { key: 'aw-leaf-wind', strength: 0.3, speed: 1.1, heightRef: 4.0 },
+      // Canopy geometry spans local y -1.1..1.9; 2.4 lets its crown reach ~63% of the 0.3 sway (pines
+      // extend to y 6.6 and reach full amplitude, as before).
+      { key: 'aw-leaf-wind', strength: 0.3, speed: 1.1, heightRef: 2.4 },
     ),
     'leaf',
   );

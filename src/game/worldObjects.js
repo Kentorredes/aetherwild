@@ -3,12 +3,35 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { REGIONS, REGION_BY_ID, PLAY_RADIUS, WATER_LEVEL } from '../data/regions.js';
-import { heightAt, slopeAt, waterDepthAt, regionAt, nearestDrySpot } from '../engine/terrain.js';
+import { REGIONS, REGION_BY_ID, PLAY_RADIUS } from '../data/regions.js';
+import { heightAt, regionAt, nearestDrySpot } from '../engine/terrain.js';
 import { elementColor } from '../data/elements.js';
 import { ENERGY } from './combatRules.js';
 import { mulberry32, TAU } from '../engine/math.js';
 import { injectSurfaceDetail } from '../engine/detail.js';
+
+// 18 shard chests: 3 per region, pinned to the placements the procedural generator produced before
+// the visual overhaul (see the table comment where the seeds are consumed).
+const CHEST_TABLE = [
+  { regionId: 'heartfield', index: 0, x: 6.8334783027101365, z: 33.227346652142536, yaw: 2.6789724835799413, shards: 3 },
+  { regionId: 'heartfield', index: 1, x: 18.018238855414513, z: -15.979799579648283, yaw: 6.237755338587614, shards: 2 },
+  { regionId: 'heartfield', index: 2, x: -36.918199055606, z: -8.403838969279125, yaw: 1.4324013228646213, shards: 2 },
+  { regionId: 'mirrormere', index: 0, x: -85.0866283407432, z: 71.96305856811576, yaw: 3.9647238439878443, shards: 3 },
+  { regionId: 'mirrormere', index: 1, x: -90.42084373554607, z: 70.65512762563665, yaw: 2.762016789702909, shards: 3 },
+  { regionId: 'mirrormere', index: 2, x: -68.38185158153252, z: 52.52531440577403, yaw: 5.213647384289216, shards: 2 },
+  { regionId: 'frostspine', index: 0, x: -36.12538653139173, z: -65.17075471513749, yaw: 0.5651844027246847, shards: 2 },
+  { regionId: 'frostspine', index: 1, x: 16.825380488702365, z: -124.66774314452525, yaw: 0.4487573037429704, shards: 3 },
+  { regionId: 'frostspine', index: 2, x: -16.263377043361572, z: -81.4929736438024, yaw: 2.850530307229056, shards: 4 },
+  { regionId: 'cindercrag', index: 0, x: 61.28765688807229, z: 112.84108000556567, yaw: 1.8488929706592243, shards: 4 },
+  { regionId: 'cindercrag', index: 1, x: 113.34617259630735, z: 84.25560969006399, yaw: 4.826234998871184, shards: 3 },
+  { regionId: 'cindercrag', index: 2, x: 117.90690473968948, z: 83.0915038106082, yaw: 4.830122283809348, shards: 3 },
+  { regionId: 'stormreach', index: 0, x: 60.470317829971115, z: -47.98946046482402, yaw: 2.4107130275311146, shards: 4 },
+  { regionId: 'stormreach', index: 1, x: 135.35158861021188, z: -0.1314679764340667, yaw: 4.019123863018422, shards: 3 },
+  { regionId: 'stormreach', index: 2, x: 69.4680311613721, z: -62.026758981954, yaw: 0.27095668931370454, shards: 3 },
+  { regionId: 'ruinhollow', index: 0, x: 8.04908219578282, z: 143.35739571444725, yaw: 4.199535875457182, shards: 2 },
+  { regionId: 'ruinhollow', index: 1, x: 12.156430431764939, z: 154.41565605326517, yaw: 3.7403953102268366, shards: 3 },
+  { regionId: 'ruinhollow', index: 2, x: -5.6849437967247205, z: 123.18505687689616, yaw: 3.4307786246491103, shards: 2 },
+];
 
 const _m = new THREE.Matrix4();
 const _m2 = new THREE.Matrix4();
@@ -176,12 +199,6 @@ export function createWorldObjects(ctx) {
   root.name = 'world-objects';
   scene.add(root);
 
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const M = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
-  const RX = (a) => new THREE.Matrix4().makeRotationX(a);
-  const RY = (a) => new THREE.Matrix4().makeRotationY(a);
-  const mul = (a, b) => new THREE.Matrix4().multiplyMatrices(a, b);
-
   const st = () => ctx.store.get();
 
   // =====================================================================
@@ -308,41 +325,17 @@ export function createWorldObjects(ctx) {
   const chestLidGeo = merge(lidParts).translate(0, 0.7, -0.4);
 
   const chests = [];
-  function findSpot(rng, reg, minR, maxR, keep, minCenter = 11) {
-    const b = beacons.find((bb) => bb.regionId === reg.id);
-    for (let t = 0; t < 160; t++) {
-      const relaxed = t > 90;
-      const a = rng() * TAU;
-      const r = minR + rng() * (maxR - minR);
-      const x = reg.center.x + Math.cos(a) * r;
-      const z = reg.center.z + Math.sin(a) * r;
-      if (Math.hypot(x, z) > PLAY_RADIUS - 9) continue;
-      if (heightAt(x, z) < 0.75 || waterDepthAt(x, z) > 0) continue;
-      if (Math.hypot(x - reg.center.x, z - reg.center.z) < minCenter && !relaxed) continue;
-      if (regionAt(x, z) !== reg.id && !relaxed) continue;
-      if (slopeAt(x, z) > 0.34 && !relaxed) continue;
-      if (b && Math.hypot(x - b.x, z - b.z) < 8.5) continue;
-      if (ctx.props.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + 1.9)) continue;
-      if (keep.some((k) => Math.hypot(k.x - x, k.z - z) < 4.6)) continue;
-      return { x, z };
-    }
-    const a = rng() * TAU;
-    return { x: reg.center.x + Math.cos(a) * minR, z: reg.center.z + Math.sin(a) * minR };
-  }
-
-  const chestSeeds = [];
-  REGIONS.forEach((reg, ri) => {
-    const rng = mulberry32(0xc4e57 + ri * 7919);
-    const placed = beacons.filter((b) => b.regionId === reg.id).map((b) => ({ x: b.x, z: b.z }));
-    for (let k = 0; k < 3; k++) {
-      const spot = findSpot(rng, reg, 16, Math.max(20, reg.radius * 0.84), placed);
-      placed.push(spot);
-      ctx.props.colliders?.push({ x: spot.x, z: spot.z, r: 0.85 });
-      const seed = Math.floor(rng() * 1e6);
-      const id = `chest_${reg.id}_${k}`;
-      const ornate = k === 1; // middle chest of each region is ornate
-      chestSeeds.push({ id, regionId: reg.id, index: k, x: spot.x, z: spot.z, y: heightAt(spot.x, spot.z), yaw: rng() * TAU, shards: 2 + (seed % 3), ornate });
-    }
+  // Pinned chest placements from the pre-overhaul world (ffb4d53): region, index, x, z, yaw and shard
+  // reward. They used to be derived from a shared RNG stream rejected against prop colliders, so any
+  // prop-density change silently teleported chests and changed rewards. Keeping the 18 seeds as a
+  // table preserves the design baseline numerically; y is still derived from the unchanged heightAt().
+  // The middle chest of each region (index 1) is ornate.
+  const chestSeeds = CHEST_TABLE.map((c) => {
+    ctx.props.colliders?.push({ x: c.x, z: c.z, r: 0.85 });
+    return {
+      id: `chest_${c.regionId}_${c.index}`, regionId: c.regionId, index: c.index,
+      x: c.x, z: c.z, y: heightAt(c.x, c.z), yaw: c.yaw, shards: c.shards, ornate: c.index === 1,
+    };
   });
 
   const chestBodyMesh = new THREE.InstancedMesh(chestBodyGeo, chestMat, chestSeeds.length);
@@ -560,9 +553,6 @@ export function createWorldObjects(ctx) {
   // =====================================================================
   // Per-frame update
   // =====================================================================
-  const _p = new THREE.Vector3();
-  let chatterT = 0;
-
   function update(dt) {
     const now = ctx.now || 0;
     const p = ctx.player;
@@ -664,9 +654,6 @@ export function createWorldObjects(ctx) {
       }
     }
     if (motesMoved) moteGeo.attributes.position.needsUpdate = true;
-
-    // Keep the HUD prompt's current reference fresh.
-    void _p; void _dummy; void RY; void V; void WATER_LEVEL; void chatterT;
   }
 
   const api = {

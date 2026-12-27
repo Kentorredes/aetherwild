@@ -270,6 +270,7 @@ export function getSurface(name) {
 }
 
 export function clearSurfaceCache() {
+  for (const tex of _cache.values()) tex.dispose();
   _cache.clear();
   _lattices.clear();
 }

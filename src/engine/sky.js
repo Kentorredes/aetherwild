@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { REGION_BY_ID } from '../data/regions.js';
 import { resolveTouchMode } from './touchMath.js';
+import { mulberry32 } from './math.js';
 
 const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
@@ -70,7 +71,7 @@ function makeCloudTexture() {
   c.height = H;
   const g = c.getContext('2d');
   g.clearRect(0, 0, W, H);
-  const rnd = (() => { let s = 1337; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+  const rnd = mulberry32(1337);
   const puff = (x, y, r, stops) => {
     const grad = g.createRadialGradient(x - r * 0.18, y - r * 0.22, r * 0.05, x, y, r);
     for (const [o, col] of stops) grad.addColorStop(o, col);
@@ -192,8 +193,7 @@ export function createSky(scene, renderer) {
   });
   const cloudGeo = new THREE.PlaneGeometry(150, 75);
   const clouds = [];
-  let seed = 91;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rnd = mulberry32(91);
   for (let i = 0; i < 18; i++) {
     const high = i >= 9;
     clouds.push({
