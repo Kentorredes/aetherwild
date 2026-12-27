@@ -1,23 +1,39 @@
-// Procedural low-poly creature builder: one parameterized recipe per archetype,
-// assembled from shared unit primitives. Forward is -Z, origin sits on the ground.
-// Each model exposes animate(t, anim) driving procedural idle/run/attack/cast/hit/faint motion.
+// Procedural creature builder: one parameterized recipe per archetype, assembled from shared
+// smooth primitives. Forward is -Z, origin sits on the ground. Each model exposes
+// animate(t, anim) driving procedural idle/run/attack/cast/hit/faint motion.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SPECIES } from '../data/species.js';
 import { ELEMENTS } from '../data/elements.js';
-import { clamp } from '../engine/math.js';
+import { clamp, fbm2 } from '../engine/math.js';
+import { getSurface } from '../engine/textures.js';
+import { smooth, displace } from '../engine/meshKit.js';
 
 // ---------- shared geometry / materials ----------
+function boulderGeo() {
+  // Smooth displaced boulder for the stone golems (keeps the old `dodeca` cache key).
+  const geo = smooth(new THREE.IcosahedronGeometry(1, 2));
+  displace(geo, (x, y, z) => {
+    const n = fbm2(x * 1.35 + 3.1, z * 1.35 + y * 0.9, 5, 2);
+    const k = 0.2 * n;
+    return [x * k, y * k * 0.72, z * k];
+  });
+  geo.computeVertexNormals();
+  return geo;
+}
+
 const GEO = {
-  sphere: () => new THREE.SphereGeometry(1, 12, 9),
-  cone: () => new THREE.ConeGeometry(1, 1, 8).translate(0, 0.5, 0),
-  cyl: () => new THREE.CylinderGeometry(1, 1, 1, 8),
+  sphere: () => new THREE.SphereGeometry(1, 28, 18),
+  sphereLo: () => new THREE.SphereGeometry(1, 16, 10),
+  sphereTiny: () => new THREE.SphereGeometry(1, 10, 7),
+  cone: () => new THREE.ConeGeometry(1, 1, 16).translate(0, 0.5, 0),
+  cyl: () => new THREE.CylinderGeometry(1, 1, 1, 14),
   box: () => new THREE.BoxGeometry(1, 1, 1),
-  dodeca: () => new THREE.DodecahedronGeometry(1, 0),
-  octa: () => new THREE.OctahedronGeometry(1, 0),
-  ico: () => new THREE.IcosahedronGeometry(1, 0),
-  torus: () => new THREE.TorusGeometry(1, 0.09, 6, 22),
-  ring: () => new THREE.TorusGeometry(1, 0.04, 5, 24),
+  dodeca: boulderGeo,
+  octa: () => smooth(new THREE.OctahedronGeometry(1, 1)),
+  ico: () => smooth(new THREE.IcosahedronGeometry(1, 1)),
+  torus: () => new THREE.TorusGeometry(1, 0.09, 10, 32),
+  ring: () => new THREE.TorusGeometry(1, 0.04, 8, 32),
 };
 const GEO_CACHE = {};
 function g(name) {
@@ -25,30 +41,52 @@ function g(name) {
   return GEO_CACHE[name];
 }
 
+// Small blob parts (eyes, cheeks, paw pads, ear tips) use lighter spheres with the same
+// silhouette so the high-res body mesh does not pay for invisible tessellation.
+function sphereVariant(s) {
+  const m = Math.max(Math.abs(s[0]), Math.abs(s[1]), Math.abs(s[2]));
+  if (m >= 0.3) return 'sphere';
+  if (m >= 0.08) return 'sphereLo';
+  return 'sphereTiny';
+}
+
 const MATS = new Map();
 function mat(color, opts = {}) {
-  const { glow = false, rough = 0.62, opacity = 1, double = false } = opts;
-  const key = `${color}|${glow ? 1 : 0}|${rough}|${opacity}|${double ? 1 : 0}`;
+  const { glow = false, rough = 0.62, opacity = 1, double = false, gloss = false } = opts;
+  const key = `${color}|${glow ? 1 : 0}|${rough}|${opacity}|${double ? 1 : 0}|${gloss ? 1 : 0}`;
   let m = MATS.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({
-      color, roughness: rough, metalness: 0.03, flatShading: true,
-      emissive: glow ? color : 0x000000, emissiveIntensity: glow ? 0.72 : 0,
+      color, roughness: rough, metalness: gloss ? 0.08 : 0.03,
+      emissive: glow ? color : 0x000000, emissiveIntensity: glow ? 0.78 : 0,
       transparent: opacity < 1, opacity, side: double ? THREE.DoubleSide : THREE.FrontSide,
     });
+    if (glow) {
+      // Emissive accents keep their glow and catch a fresnel edge so flames and gems read as light.
+      m.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          float awGlowRim = pow( 1.0 - clamp( dot( normalize( normal ), normalize( vViewPosition ) ), 0.0, 1.0 ), 2.2 );
+          totalEmissiveRadiance += mix( vec3( 1.0 ), diffuseColor.rgb, 0.25 ) * awGlowRim * 0.5;
+        }`);
+      };
+      m.customProgramCacheKey = () => 'aw-creature-glow-v1';
+    }
+    if (gloss) m.userData.awGloss = true;
     MATS.set(key, m);
   }
   return m;
 }
-const EYE_DARK = () => mat('#141420', { rough: 0.15 });
-const EYE_WHITE = () => mat('#ffffff', { rough: 0.3 });
+const EYE_DARK = () => mat('#141420', { rough: 0.12, gloss: true });
+const EYE_WHITE = () => mat('#ffffff', { rough: 0.32 });
 
 const toArr = (v, n = 3, fill = 1) => (Array.isArray(v) ? v : v === undefined ? Array(n).fill(fill) : [v, v, v]);
 
-function node(parent, geoName, colorMat, pos = [0, 0, 0], scale = 1, rot = [0, 0, 0], opts = {}) {
+function node(parent, rawGeoName, colorMat, pos = [0, 0, 0], scale = 1, rot = [0, 0, 0], opts = {}) {
+  const s = toArr(scale, 3, 1);
+  const geoName = rawGeoName === 'sphere' && !opts.fullDetail ? sphereVariant(s) : rawGeoName;
   const m = new THREE.Mesh(g(geoName), typeof colorMat === 'string' ? mat(colorMat, opts) : colorMat);
   m.position.set(pos[0], pos[1], pos[2]);
-  const s = toArr(scale, 3, 1);
   m.scale.set(s[0], s[1], s[2]);
   if (rot) m.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
   m.castShadow = opts.castShadow !== false;
@@ -63,10 +101,13 @@ function group(parent, pos = [0, 0, 0], rot = [0, 0, 0]) {
   parent.add(gp);
   return gp;
 }
+// Soft anime eyes: large glossy dark ovals with a big upper catchlight and a small secondary one.
 function eyePair(parent, x, y, z, r = 0.08) {
+  const rr = r * 1.12;
   for (const side of [-1, 1]) {
-    node(parent, 'sphere', EYE_DARK(), [x * side, y, z], [r, r * 1.12, r * 0.62], null, { castShadow: false });
-    node(parent, 'sphere', EYE_WHITE(), [x * side - 0.3 * r, y + 0.35 * r, z - r * 0.55], r * 0.3, null, { castShadow: false });
+    node(parent, 'sphere', EYE_DARK(), [x * side, y, z], [rr, rr * 1.16, rr * 0.74], null, { castShadow: false });
+    node(parent, 'sphere', EYE_WHITE(), [x * side - rr * 0.28, y + rr * 0.36, z - rr * 0.58], [rr * 0.36, rr * 0.4, rr * 0.26], null, { castShadow: false });
+    node(parent, 'sphere', EYE_WHITE(), [x * side + rr * 0.3, y - rr * 0.32, z - rr * 0.56], [rr * 0.17, rr * 0.18, rr * 0.14], null, { castShadow: false });
   }
 }
 
@@ -117,6 +158,7 @@ function buildBeast(c, f) {
 
   return {
     root,
+    lit: 'fur',
     update(t, a) {
       const move = a.move ?? 0;
       const st = a.state || 'idle';
@@ -161,6 +203,7 @@ function buildSprite(c, f) {
 
   return {
     root,
+    lit: 'scale',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -219,6 +262,7 @@ function buildFox(c, f) {
 
   return {
     root,
+    lit: 'fur',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -273,6 +317,7 @@ function buildJack(c, f) {
 
   return {
     root,
+    lit: 'fur',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -328,6 +373,7 @@ function buildPuffin(c, f) {
 
   return {
     root,
+    lit: 'scale',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -367,7 +413,7 @@ function buildGolem(c, f) {
   const arms = [];
   for (const s of [-1, 1]) {
     const sr = f.has('bigShoulders') ? 0.42 : 0.34;
-    node(torso, 'sphere', c.primary, [0.64 * s, 0.26, 0], [sr, sr * 0.9, sr]);
+    node(torso, 'sphere', c.primary, [0.64 * s, 0.26, 0], [sr, sr * 0.9, sr], null, { fullDetail: true });
     if (f.has('mossShoulder') && s === 1) node(torso, 'sphere', c.accent, [0.64, 0.5, 0.02], [0.26, 0.12, 0.26]);
     const arm = group(torso, [0.68 * s, 0.2, 0]);
     node(arm, 'box', c.secondary, [0.04 * s, -0.28, 0], [0.22, 0.46, 0.26]);
@@ -379,6 +425,7 @@ function buildGolem(c, f) {
 
   return {
     root,
+    lit: 'rock',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -432,6 +479,7 @@ function buildMoth(c, f) {
 
   return {
     root,
+    lit: 'scale',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -487,6 +535,7 @@ function buildColossus(c, f) {
 
   return {
     root,
+    lit: 'scale',
     update(t, a) {
       const st = a.state || 'idle';
       const move = a.move ?? 0;
@@ -507,35 +556,76 @@ function buildColossus(c, f) {
 
 const BUILDERS = { beast: buildBeast, sprite: buildSprite, fox: buildFox, jack: buildJack, puffin: buildPuffin, golem: buildGolem, moth: buildMoth, colossus: buildColossus };
 
-// Shared vertex-coloured material used to collapse all matte opaque parts of a rigid node
-// (body + muzzle + hooves + claws + eye highlights...) into one draw call, no matter how
-// many colours they use. Glossy eyes (roughness 0.15) keep their own material so they stay
-// shiny; glow, double-sided and translucent parts keep their real materials.
-const LIT_MAT = new THREE.MeshStandardMaterial({
-  vertexColors: true, color: 0xffffff, roughness: 0.62, metalness: 0.03, flatShading: true,
-});
-// Stylised rim light: a soft cool edge highlight (view-space Fresnel) that lifts creatures off
-// foliage, snow and dark rock without adding a light or a draw call.
-LIT_MAT.onBeforeCompile = (shader) => {
-  shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  {
-    float awRim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.6);
-    totalEmissiveRadiance += vec3(0.40, 0.48, 0.60) * awRim * 0.55;
-  }`);
+// ---------- shared lit materials (one per surface mode) ----------
+// Every matte opaque part of a creature collapses into the lit material for its mode:
+// vertex colour (baked part tint × soft top-light / underside shading) × object-space surface
+// pattern (fur strokes / scale cells / rock strata), plus a coloured ambient lift and a cool rim.
+const LIT_TUNING = {
+  fur: { scale: 2.3, strength: 0.30, tint: 0.24 },
+  scale: { scale: 3.1, strength: 0.36, tint: 0.30 },
+  rock: { scale: 1.7, strength: 0.44, tint: 0.36 },
 };
-LIT_MAT.customProgramCacheKey = () => 'aw-lit-rim-v1';
+
+function makeLitMat(mode) {
+  const surface = getSurface(mode);
+  const T = LIT_TUNING[mode];
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.58, metalness: 0.02 });
+  m.userData.awLit = mode;
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uAwPat = { value: surface };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAwObjPos;\nvarying vec3 vAwObjNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAwObjPos = position;\nvAwObjNormal = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uAwPat;
+        varying vec3 vAwObjPos;
+        varying vec3 vAwObjNormal;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 awOn = normalize( vAwObjNormal );
+          vec3 awW = pow( abs( awOn ), vec3( 3.0 ) );
+          awW /= max( awW.x + awW.y + awW.z, 0.0001 );
+          vec4 awP = texture2D( uAwPat, vAwObjPos.zy * ${T.scale.toFixed(2)} ) * awW.x
+                   + texture2D( uAwPat, vAwObjPos.xz * ${T.scale.toFixed(2)} ) * awW.y
+                   + texture2D( uAwPat, vAwObjPos.xy * ${T.scale.toFixed(2)} ) * awW.z;
+          float awLum0 = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+          diffuseColor.rgb *= 1.0 + ( awP.r - 0.5 ) * ${T.strength.toFixed(2)};
+          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * ( 0.84 + 0.34 * awP.b ), ${T.tint.toFixed(2)} );
+          // Warm the light-facing colours a touch while deep colours keep their saturation.
+          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.06, 1.02, 0.95 ), smoothstep( 0.28, 0.82, awLum0 ) * 0.65 );
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          float awRim = pow( 1.0 - clamp( dot( normalize( normal ), normalize( vViewPosition ) ), 0.0, 1.0 ), 2.4 );
+          float awLum = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+          totalEmissiveRadiance += diffuseColor.rgb * 0.10;
+          totalEmissiveRadiance += vec3( 0.50, 0.58, 0.72 ) * awRim * 0.80;
+          totalEmissiveRadiance += vec3( 1.00, 0.94, 0.84 ) * awRim * 0.12 * smoothstep( 0.25, 0.85, awLum );
+        }`);
+  };
+  m.customProgramCacheKey = () => `aw-lit-${mode}-v2`;
+  return m;
+}
+
+export const LIT_MATS = { fur: makeLitMat('fur'), scale: makeLitMat('scale'), rock: makeLitMat('rock') };
+
+// Plain matte opaque standard parts are folded into the creature's lit material. Glossy eyes
+// (roughness 0.12) stay shiny; glow, double-sided and translucent parts keep their own materials.
 function isLitMat(m) {
   return m && m.isMeshStandardMaterial && m.emissiveIntensity === 0 && !m.transparent
     && m.side === THREE.FrontSide && m.roughness >= 0.3;
 }
 
-// Collapses sibling meshes that never move on their own into as few meshes as possible per
-// rigid node. A creature's ~20 parts drop to ~10-13 draw calls, which keeps a full regional
-// population on screen under the 160-draw-call budget. Animated meshes are flagged
+// Collapses sibling meshes that never move on their own into one mesh per material bucket per
+// rigid node: all matte parts become the creature's single lit material and every lit mesh
+// carries vertex colours. A creature's ~20 parts drop to ~10-13 draw calls, which keeps a full
+// regional population on screen under the 160-draw-call budget. Animated meshes are flagged
 // userData.dynamic and skipped.
-function mergeStaticParts(root) {
+function mergeStaticParts(root, litMode) {
   const parents = [];
   root.traverse((o) => { if (!o.isMesh) parents.push(o); });
+  const litMat = LIT_MATS[litMode] || LIT_MATS.fur;
   for (const parent of parents) {
     const buckets = new Map();
     for (const ch of parent.children) {
@@ -546,27 +636,53 @@ function mergeStaticParts(root) {
       if (b) b.list.push(ch); else buckets.set(key, { lit, material: ch.material, list: [ch] });
     }
     for (const { lit, material, list } of buckets.values()) {
-      if (list.length < 2) continue;
+      const target = lit ? litMat : material;
+      if (list.length === 1) {
+        if (!lit) continue;
+        // A lone matte part still switches to the lit material (pattern + rim) and needs a
+        // colour attribute; clone so shared cached geometry is never mutated.
+        const m = list[0];
+        const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        for (const name of Object.keys(geo.attributes)) {
+          if (name !== 'position' && name !== 'normal') geo.deleteAttribute(name);
+        }
+        const c = m.material.color;
+        const n = geo.attributes.position.count;
+        const arr = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+        geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+        m.geometry = geo;
+        m.material = target;
+        continue;
+      }
       const geos = list.map((m) => {
         m.updateMatrix();
         const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
         g.applyMatrix4(m.matrix);
+        for (const name of Object.keys(g.attributes)) {
+          if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+        }
         if (lit) {
-          // Bake each part's base colour into vertex colours (linear working space).
+          // Bake base colour × soft painted shading (sunlit tops, deeper undersides).
           const c = m.material.color;
-          const n = g.attributes.position.count;
-          const arr = new Float32Array(n * 3);
-          for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+          const p = g.attributes.position;
+          const nrm = g.attributes.normal;
+          const arr = new Float32Array(p.count * 3);
+          for (let i = 0; i < p.count; i++) {
+            const ny = nrm ? nrm.getY(i) : 0;
+            const k = clamp(0.92 + 0.12 * Math.max(0, ny) - 0.06 * Math.max(0, -ny), 0.8, 1.08);
+            arr[i * 3] = clamp(c.r * k, 0, 1);
+            arr[i * 3 + 1] = clamp(c.g * k, 0, 1);
+            arr[i * 3 + 2] = clamp(c.b * k, 0, 1);
+          }
           g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-        } else {
-          g.deleteAttribute('color');
         }
         return g;
       });
       const merged = mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
       if (!merged) continue;
-      const mesh = new THREE.Mesh(merged, lit ? LIT_MAT : material);
+      const mesh = new THREE.Mesh(merged, target);
       mesh.castShadow = list.some((m) => m.castShadow);
       mesh.receiveShadow = false;
       for (const m of list) parent.remove(m);
@@ -583,7 +699,7 @@ export function buildCreatureModel(speciesId) {
   const f = new Set(sp.model.features || []);
   const builder = BUILDERS[sp.model.archetype] || buildBeast;
   const built = builder(c, f);
-  mergeStaticParts(built.root);
+  mergeStaticParts(built.root, built.lit);
   // Shadow budget: only the largest body piece casts a shadow. The rest of the ~20 parts
   // still render normally, they just skip the shadow-map pass (keeps draw calls low with
   // several creatures on screen).
@@ -611,6 +727,7 @@ export function buildCreatureModel(speciesId) {
     speciesId,
     element: sp.element,
     elite: sp.elite,
+    lit: built.lit,
     scale: S,
     height: 1.9 * S,
     baseY: 0,
