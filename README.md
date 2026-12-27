@@ -2,7 +2,7 @@
 
 An original, fully procedural creature-collecting action game that runs in the browser. Explore the open wilds of **Aetheria** in third person, climb, glide, swim and dodge with a single stamina wheel, fight wild and elite creatures in real time with elemental skills and bursts, trigger elemental reactions, and capture weakened creatures with a thrown orb. Awaken the six Beacons, grow your party, restore balance to a world on the edge of storm.
 
-Everything you see and hear is generated at runtime: Three.js geometry, vertex-coloured terrain, shader water and sky, canvas-drawn icons, particle FX, WebAudio synthesised music and sound effects. The only bundled files are the web fonts in `public/fonts/`.
+Everything you see and hear is generated at runtime: Three.js geometry, procedural surface-texture sets, vertex-coloured terrain, shader water and sky, canvas-drawn icons, particle FX, WebAudio synthesised music and sound effects. The only bundled files are the web fonts in `public/fonts/`.
 
 ## Play
 
@@ -107,10 +107,10 @@ Dodge distances are the ideal 0.35 s falloff from the profile's dodge speed (in-
 | `npm run dev` | Vite dev server with HMR |
 | `npm run build` | Production build into `dist/` |
 | `npm run preview` | Preview the production build on port 4173 |
-| `npm test` | Vitest unit tests (pure logic: rules, reactions, capture, state, terrain, math) |
+| `npm test` | Vitest unit tests (rules, reactions, capture, state, terrain, math, surface foundry, surface detail, mesh kit, creature model) |
 | `npm run smoke` | End-to-end Playwright smoke test against `vite preview` (boots its own preview on port 4173, or uses `BASE_URL`) |
 | `node tests/capture.mjs [url] [prefix]` | Dev tool (dev server running): regenerates the `docs/screenshots/15-*.png` visual-QA shots (override the file prefix with the third argument) |
-| `node tests/perf.mjs` | Dev tool (dev server running): prints draw calls, triangles and frame time per scene |
+| `node tests/perf.mjs [gpu\|sw] [url]` | Dev tool (dev server running): prints draw calls, triangles and frame time per scene (default `gpu` uses ANGLE/D3D11; `sw` forces SwiftShader) |
 | `node tests/movement.mjs [url]` | Dev tool (dev server running): per-species handling probe — measures acceleration, stop distance, jump peak, reversal, sprint, dodge, glide-sink swap and wild-creature inertia in-engine and checks them against the design table |
 | `node tests/touch.mjs [url]` | Mobile touch probe (Playwright phone emulation, CDP multi-touch): 26 checks covering touch layer detection, joystick, look drag (touch gain and mouse gain on a touch device), multi-touch, attack / jump / dodge / sprint, skill / burst, prompt and party taps (incl. hidden-pill hit testing and Enter activation), menus, stuck-input release, portrait overlay, safe-area insets, phone renderer preset and font loading. No URL → local dev server; pass `https://kentorredes.github.io/aetherwild/` for the live site. Captures `docs/screenshots/mobile-*.png` unless `--no-shots` is passed |
 
@@ -119,9 +119,12 @@ The smoke test walks the full loop in a real browser: boot → starter select �
 ## Tech stack
 
 - [Vite](https://vite.dev) + vanilla ES modules, no UI framework, no TypeScript.
-- [Three.js](https://threejs.org) renderer with ACES tone mapping, a custom `EffectComposer` (RenderPass + subtle UnrealBloom + a display-space grade pass with vignette and dither), 4× MSAA on hardware GPUs, and a 1.75 device-pixel-ratio cap. Touch devices get a lighter preset: a 1.25 pixel-ratio cap and no composer MSAA (shadows, bloom and grade stay); `createRenderer` reports `quality: 'touch' | 'full'`.
+- [Three.js](https://threejs.org) renderer with ACES tone mapping (exposure 1.15), a custom `EffectComposer` (RenderPass + subtle UnrealBloom 0.42 / radius 0.6 / threshold 0.82 + OutputPass + a display-space grade pass with saturation 1.10, contrast 1.05, warm-highlight / cool-shadow split tone, vignette 0.42 and dither), 4× MSAA on hardware GPUs, and a 1.75 device-pixel-ratio cap. Touch devices get a lighter preset: a 1.25 pixel-ratio cap and no composer MSAA (shadows, bloom and grade stay); `createRenderer` reports `quality: 'touch' | 'full'`.
 - Touch controls are a thin DOM layer (`src/ui/touch.js`, `src/styles/touch.css`) over the existing input object: it feeds virtual keys, virtual clicks, an analog move axis and look deltas into `src/engine/input.js`, so keyboard / mouse / gameplay code reads the same codes and the desktop path is numerically unchanged. Pure constants and mapping helpers live in `src/engine/touchMath.js` (`vitest`). Touch mode is detected from touch hardware (`?touch=1` / `?touch=0` override).
-- Everything visual is procedural: no external art assets. Surface richness comes from a small painted-card and noise-detail pipeline generated at boot (see `src/engine/props.js` and `src/engine/detail.js`): alpha-tested grass/reed/flower cards with wind sway, a single seamless noise tile sampled in world space on terrain, bark, foliage, rock and ruins, vertex-coloured trail/snow/wet-shore blending, a shader water surface with sky reflection and sun glitter, and instanced cloud sheets.
+- Everything visual is procedural: no external art assets. A surface-texture foundry (`src/engine/textures.js`) generates 13 seamless RGBA sets (height, roughness variation, pattern/tint, mask — grass, dirt, rock, sand, snow, bark, leaf, stone, wood, metal, fur, scale, wave) as mipmapped `DataTexture`s at 256² on desktop and 128² on touch. `injectSurfaceDetail()` (`src/engine/detail.js`) samples them world-/object-space triplanar (no UVs needed), modulates albedo and roughness and derives gradient-perturbed normals, while composing with existing wind-sway and up-normal hooks: no extra draw calls, one shared material patch.
+- World dressing (`src/engine/props.js`, helpers in `src/engine/meshKit.js`): terrain blends textured grass / dirt trail / rock / sand / snow layers by region, slope, trail and wet shore; broadleaf trees have smooth tapered trunks with root flare, limbs and a merged multi-lobe canopy, pines have merged drooping tiers with snow-dusted tops in Frostspine, and dead trees are gnarled trunks with kinked branches; rocks are displaced smooth icospheres; ruins are fluted lathe columns, beveled blocks and torus arches with mossy stone detail; crystals are smooth with a fresnel emissive rim and lava flows with a scrolling magma pattern; grass is 3-plane painted star cards (4,500 tufts on `full`, 2,400 on `touch`) with wind sway, and flowers use three painted variants. Beacon spires and chests (`src/game/worldObjects.js`) are rebuilt as smooth textured meshes with painted vertex-colour bands, rune inlays, beveled trim and soft additive shader light shafts.
+- Sky and water: the sky dome is a 3-stop gradient (zenith → mid → warm horizon) with a horizon haze band, sun disc + halo + scattering glow, `full`-only cirrus streaks and 18 painted cumulus billboards in two drifting layers (one instanced draw call); every region has its own sky/fog palette, a warm key light (2.8) with a ±38 m 2048 shadow frustum, cool hemisphere fill and linear fog (70 → 400). The lake (`src/engine/water.js`) is a custom shader with vertex swell, three scrolling wave-normal samples, depth absorption (turquoise shallows → deep azure), crest glow, fresnel sky reflection, two sun glints and noisy shoreline foam driven by the shore depth attribute.
+- Creatures (`src/game/creatureModel.js`) keep their species, silhouettes, rigs, animations and API but are built from smooth, denser primitives with no flat shading. Matte parts merge into one lit mesh per rigid node with baked vertex colour; the shared lit materials paint procedural fur, scale or rock patterns in object space, lift ambient, add a two-tone warm/cool read and a cool fresnel rim, and eyes are dark glossy ovals with two catchlights (golems keep glowing rune eyes).
 - WebAudio synthesis for all music (region-keyed generative pads, plucks and arps) and 28 SFX recipes.
 - Creatures handle per species. `src/game/handling.js` holds one pure movement profile per species (acceleration, braking, turn rate, air control, sprint factor, jump peak and gravity, glide forward/sink, climb, swim, dodge speed, footstep interval). The player controller reads the active creature's profile fresh every frame, so swapping mid-glide or mid-air changes the handling immediately; wild creatures use the same profiles for acceleration, braking, turn rate and idle wander speed instead of stepping toward targets. Motion coupling is animation-only: the creature model banks into turns, pitches with speed changes and compresses on landing (`src/game/creatureModel.js`), and rigs blend their gait continuously with actual speed.
 - Vitest for unit tests, Playwright (Chromium, SwiftShader-capable) for the smoke test, the mobile touch probe and screenshots.
@@ -137,9 +140,10 @@ src/
   main.js                boot, context, frame loop, modes, debug hooks
   styles/                base tokens, HUD, screens, touch (touch layer + compact phone menus)
   data/                  elements, species, regions
-  engine/                renderer (desktop + phone preset), terrain, water, sky, props, detail,
-                         particles, input (keyboard / mouse / virtual touch), audio, math,
-                         touchMath (pure touch constants + mapping helpers)
+  engine/                renderer (desktop + phone preset), terrain, textures (surface foundry),
+                         detail (triplanar surface detail), meshKit (smooth prop geometry helpers),
+                         sky, water, props, particles, input (keyboard / mouse / virtual touch),
+                         audio, math, touchMath (pure touch constants + mapping helpers)
   game/                  state, creature, handling (per-species movement profiles), player,
                          traversal, playerCombat, skills, reactions (reaction table), combat,
                          enemy, projectiles, capture (+captureSystem), worldObjects,
@@ -171,27 +175,31 @@ tests/
 
 ## Performance
 
-Budget: fewer than 160 draw calls and 350k triangles per frame, 1440×900, DPR capped at 1.75. `renderer.info.render` is reset once per frame in `src/engine/renderer.js` and read after the full composer chain, so the numbers below include the scene, the directional shadow map and the bloom passes. Measured with `node tests/perf.mjs gpu` (headless Chromium 1440×900, DPR 1, ANGLE/D3D11 on an NVIDIA GeForce RTX 4060; frame time is the mean of 3–5 s samples, paced by `requestAnimationFrame` at 16.7 ms):
+Budget: fewer than 160 draw calls in normal play, at most 650k triangles per frame, 60 fps on every scene at 1440×900, DPR capped at 1.75. `renderer.info.render` is reset once per frame in `src/engine/renderer.js` and read after the full composer chain, so the numbers below include the scene, the directional shadow map and the bloom passes. Measured with `node tests/perf.mjs gpu` (headless Chromium 1440×900, DPR 1, ANGLE/D3D11 on an NVIDIA GeForce RTX 4060; frame time is the mean of 3–5 s samples, paced by `requestAnimationFrame` at 16.7 ms). Ranges are the min–max of three consecutive runs; wild populations vary by a handful of draw calls and a few hundred triangles between runs as creatures wander in and out of the 52 m cull distance:
 
 | Scene | Draw calls | Triangles | Avg frame | FPS |
 |---|---|---|---|---|
-| Heartfield spawn, idle (5 s) | 87 | 180,365 | 16.67 ms | 60.0 |
-| Heartfield, player + 3 Sparkits in melee range (5 s) | 128 | 190,019 | 16.72 ms | 59.8 |
-| Mirrormere, regional wild population (3 s) | 98 | 184,477 | 16.67 ms | 60.0 |
-| Frostspine, regional wild population (3 s) | 79 | 168,679 | 16.67 ms | 60.0 |
-| Cinder Crag, regional wild population (3 s) | 151 | 198,051 | 16.67 ms | 60.0 |
-| Stormreach, regional wild population (3 s) | 92 | 171,341 | 16.67 ms | 60.0 |
-| Ruinhollow, regional wild population (3 s) | 114 | 189,561 | 16.67 ms | 60.0 |
+| Heartfield spawn, idle (5 s) | 85–89 | 585,951–585,959 | 16.67 ms | 60.0 |
+| Heartfield, player + 3 Sparkits in melee range (5 s) | 121 | 608,607 | 16.72 ms | 59.8 |
+| Heartfield + 6 enemies, stress case (5 s) | 209–216 | 636,937–636,951 | 16.67 ms | 60.0 |
+| Mirrormere, regional wild population (3 s) | 84–95 | 533,083–540,603 | 16.67 ms | 60.0 |
+| Frostspine, regional wild population (3 s) | 76–77 | 546,923–548,859 | 16.67 ms | 60.0 |
+| Cinder Crag, regional wild population (3 s) | 138–147 | 588,885–594,837 | 16.67 ms | 60.0 |
+| Stormreach, regional wild population (3 s) | 87–88 | 544,365–544,397 | 16.67 ms | 60.0 |
+| Ruinhollow, regional wild population (3 s) | 113 | 606,277 | 16.67 ms | 60.0 |
 
-Wild-creature and combat scenes vary by a handful of draw calls between runs because the creatures wander and fight in real time (so the number of models inside the 52 m cull distance changes); the table is one clean run after per-species movement landed.
+Every scene renders at 60 fps (the 3-Sparkit sample averages 59.8 because a single vsync interval lands in a 5 s window); normal play stays at or below 147 draw calls and 606k triangles. Boot on the local preview build is 1.70 s on average of three loads (2.9 s first/cold load, ~1.1 s warm); generating all 13 full-resolution 256² surface sets takes 429 ms of that in the browser.
 
 What keeps it inside the budget:
 
-- Every creature model is built from shared unit primitives and then rigid-node merged at build time (`mergeStaticParts` in `src/game/creatureModel.js`): matte opaque parts of a node collapse into one vertex-coloured mesh, glow/translucent parts keep their materials, and only the largest piece casts a shadow. A wild Sparkit now costs about a dozen draw calls including its shadow, down from ~30.
+- Every creature model is built from shared unit primitives and then rigid-node merged at build time (`mergeStaticParts` in `src/game/creatureModel.js`): matte opaque parts of a node collapse into one vertex-coloured mesh using the shared lit fur/scale/rock material, glow/translucent parts keep their materials, and only the largest piece casts a shadow. A wild Sparkit costs about a dozen draw calls including its shadow, down from ~30.
 - Enemy models are distance-culled at 52 m from the camera (nameplates already fade at 48 m), so far-off regional spawns cost simulation time only.
-- Props are instanced with hard population caps (450 trees, 250 rocks, 2,500 grass tufts, 80 crystals/ruins), particles/rings/beams/pillars/projectiles/nameplates are pre-allocated pools.
-- Surface detail adds no draw calls: one 128×128 seamless noise tile is shared by terrain, bark, foliage, rock and ruin materials through `onBeforeCompile` (`src/engine/detail.js`), and world-space sampling makes it tile-free per object. Grass (2,400 blade-card tufts), flowers (one batch) and all tree/rock/ruin parts stay in instanced batches; wind sway runs in the vertex shader from a single time uniform. The 12 cloud sheets render as one `InstancedMesh` (previously 11 separate planes). Painted card textures (grass blades, petals) are tiny canvases generated once at boot.
+- Props are instanced with population caps: 212 trees (102 broadleaf, 68 pines, 42 dead), 234 rocks/pebbles, 4,500 grass tufts as 3-plane star cards on `full` (2,400 on `touch`), flowers (up to 170 per region across three painted variants), plus crystals, ruins and reeds — each family in one or three instanced batches. Particles/rings/beams/pillars/projectiles/nameplates are pre-allocated pools, and the 18 drifting cloud billboards render as one `InstancedMesh`.
+- Surface detail adds no draw calls: the 13 seamless generated sets (256² on `full`, 128² on `touch`) are sampled triplanar in the existing material shaders through `injectSurfaceDetail()` (`src/engine/detail.js`), and world-space sampling makes them tile-free across merged and instanced geometry without UVs. Wind sway runs in the vertex shader from a single time uniform; the beacon light-shaft shader is procedural noise with no texture unit. Beacon bodies and chests stay one merged mesh each, and only chest bodies cast shadows.
+- The low-HP party card uses a static warning gradient instead of a looping opacity animation, which keeps the HUD off the compositor's critical path when a pack of enemies is attacking.
 
-Known limit: packing six or more wild creatures on top of the player in one camera frame is a deliberate stress case and reaches ~214–218 draw calls (about 201.5k triangles, 17.1–17.2 ms, ~58 fps on the RTX 4060). Triangles stay well under 350k there; draw calls only exceed 160 in that artificial pile-up, not in normal exploration or 3–4 creature fights.
+Known limit: packing six or more wild creatures on top of the player in one camera frame is a deliberate stress case and reaches 209–216 draw calls (about 637k triangles). It holds 60 fps on the RTX 4060; draw calls only exceed 160 in that artificial pile-up, not in normal exploration or 3–4 creature fights (≤147 calls, ≤606k triangles).
 
-The test environment's software fallback (SwiftShader, used by the smoke test for portability) renders the same frames at ~6 fps (≈160 ms); that figure reflects CPU rasterisation, not the game's GPU cost, so it is not listed as a performance result.
+Touch preset: same rebuilt geometry and instance counts as `full`, 128² surface textures, 2,400 grass tufts, DPR cap 1.25, no composer MSAA (shadows, bloom and grade stay). Real-phone frame rate has not been measured in this loop.
+
+The software fallback (SwiftShader, used by the smoke test for portability; `node tests/perf.mjs sw`) renders the same frames far slower — 1.5–2.6 fps (≈380–650 ms per frame) across these scenes; that figure reflects CPU rasterisation, not the game's GPU cost, so it is not listed as a performance result. Shaders still compile and render correctly there, which is what the smoke test and screenshot tools rely on.

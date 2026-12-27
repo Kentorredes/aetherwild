@@ -242,3 +242,66 @@ Exact noise recipes and shader constants; module boundaries (`textures.js`, help
 registry); number of canopy blobs, pine tiers, rock variants and scatter counts after measuring
 `perf.mjs`; final palette hex values; whether the terrain grid goes to 256 on `full`; how touch
 tiers reduce cost beyond texture size and grass count.
+
+## Outcome
+
+Shipped 2026-12-27 on `main`; live at <https://kentorredes.github.io/aetherwild/>. Everything below is
+procedural and deterministic (seeded `mulberry32` / `hash2` only); no bundled art, no new runtime
+dependencies, no gameplay / physics / HUD layout changes, no SSAO or new post passes.
+
+**What shipped**
+
+- **Surface-texture foundry** (`src/engine/textures.js`): 13 seamless RGBA sets (grass, dirt, rock, sand,
+  snow, bark, leaf, stone, wood, metal, fur, scale, wave) generated lazily as mipmapped
+  `DataTexture`s, 256² on `full` / 128² on `touch`. `detail.js` was rewritten around
+  `injectSurfaceDetail(material, mode, opts)`: world-/object-space triplanar sampling (no UVs),
+  albedo/roughness modulation and gradient-perturbed normals, composing with wind-sway and
+  up-normal hooks, zero extra draw calls. `ruin` aliases `stone`.
+- **Terrain** (`terrain.js`): vertex colours re-authored per region plus `aLayer` / `aWet`
+  attributes; the terrain material blends grass, dirt trail, rock-on-slope, snow grain, wet-shore
+  gloss and sand with detail normals/roughness. Grid stays 192×192; `heightAt` and friends are
+  unchanged.
+- **World dressing** (`meshKit.js` + `props.js`): 102 broadleaf (tapered root-flared trunk, 3 limbs,
+  one merged 6-blob canopy), 68 pines (46 frost / 22 storm, 6 drooping tiers), 42 dead trees;
+  3 displaced boulder variants + pebble + satellites (234 rocks/pebbles total); fluted lathe ruins,
+  beveled blocks, torus arch; smooth fresnel-rim crystals, animated lava, painted swaying reeds;
+  grass as 3-plane star cards (4,500 `full` / 2,400 `touch`) and 3 painted flower variants. No
+  `flatShading` left on hero meshes.
+- **Creatures** (`creatureModel.js`): smooth, denser geometry; static-node merging unchanged; lit
+  fur/scale/rock materials paint procedural patterns with ambient lift, warm/cool two-tone and a
+  cool fresnel rim; glossy eyes with two catchlights; all 11 species, rigs, animations, API and
+  per-species draw-call counts preserved.
+- **Water** (`water.js`): vertex swell, three scrolling `wave` samples ? finite-difference normals,
+  depth absorption (turquoise ? cobalt) with crest glow, fresnel sky reflection, two sun glints and
+  noisy shore foam.
+- **Sky, lighting, post** (`sky.js`, `regions.js`, `renderer.js`): 3-stop sky dome with horizon
+  haze, sun disc/halo/scatter and `full`-only cirrus; 1024×512 painted cumulus, 18 billboards in two
+  layers as one instanced mesh; six region sky/fog palettes; warm key sun 2.8, ±38 m 2048 shadow
+  frustum, 1.0 hemisphere + 0.42 fill, fog 70 ? 400; exposure 1.15, bloom 0.42/0.6/0.82, grade
+  saturation 1.10, contrast 1.05, vignette 0.42, dither kept.
+- **Beacons and chests** (`worldObjects.js`): smooth 12-segment lathe beacon spire with stepped plinth,
+  entasis shaft, collar, carved cap and finial; 4 rune strips + 4 diamond inlays; textured stone;
+  soft additive shader light shafts (procedural noise, no texture unit) with the same
+  `syncBeaconVisual` hooks; beveled `RoundedBoxGeometry` chests with wood grain + painted gold
+  trim, unchanged pivot/positions/radii.
+- **Touch preset**: same rebuilt geometry and instance counts, 128² surfaces, 2,400 grass tufts,
+  DPR cap 1.25, no composer MSAA; `view.quality`, `MAX_DPR` and `TOUCH_MAX_DPR` unchanged.
+
+**Measured (Task 11, RTX 4060, 1440×900, DPR 1, `node tests/perf.mjs gpu`, 3 runs)**
+
+- All 8 scenes at 60 fps (3-Sparkit scene averages 59.8); normal play = 147 draw calls and = 606k
+  triangles; the documented 6-enemy stress case is 209–216 calls / 636,937–636,951 triangles at 60 fps.
+  Details and the full table are in `README.md`.
+- Boot (local preview, average of 3 loads): 1.70 s (2.9 s cold, ~1.1 s warm); all 13 256² surface sets
+  generate in 429 ms. The T1 generator was optimized in T11 (numeric lattice keys, single-floor wrap;
+  1.78 s ? 0.45 s in Node, identical output) after profiling showed it dominated boot.
+- The former 6-enemy dip to 58.2 fps was isolated to a looping opacity animation on the low-HP party
+  bar fill (HUD compositor cost), not to scene geometry; it now uses a static warning gradient.
+  No scatter reduction was needed.
+- SwiftShader fallback: 1.5–2.6 fps in `perf.mjs sw`; shaders compile and the smoke test still
+  passes 39/39.
+
+**Verification**: `npx vitest run` 16 files / 90 tests; `npx vite build`; `node tests/smoke.mjs`
+39/39; `node tests/movement.mjs` 71/71; `node tests/touch.mjs` 26/26 (local and live, 6 phone
+screenshots inspected); `node tests/capture.mjs` zero errors with all 9 desktop `15-*.png`
+screenshots inspected; `node tests/perf.mjs gpu` 60 fps; Pages workflow green and live URL HTTP 200.
