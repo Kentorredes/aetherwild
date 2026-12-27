@@ -20,7 +20,9 @@ export function surfaceSize(quality) {
 const _lattices = new Map();
 
 function lattice(px, py, seed) {
-  const key = `${px}:${py}:${seed}`;
+  // Numeric key (px/py stay well under 1024, seeds under 4096) avoids allocating and hashing a
+  // template string on every noise sample — this lookup runs millions of times during boot.
+  const key = (px * 1024 + py) * 4096 + seed;
   let l = _lattices.get(key);
   if (!l) {
     l = new Float32Array(px * py);
@@ -33,8 +35,10 @@ function lattice(px, py, seed) {
 /** Periodic value noise: px cells around u, py cells around v. Returns 0..1. */
 function pnoise(px, py, seed, u, v) {
   const l = lattice(px, py, seed);
-  const x = ((u % 1) + 1) % 1 * px;
-  const y = ((v % 1) + 1) % 1 * py;
+  const wu = u - Math.floor(u);
+  const wv = v - Math.floor(v);
+  const x = (wu < 0 ? wu + 1 : wu) * px;
+  const y = (wv < 0 ? wv + 1 : wv) * py;
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   const fx = x - xi;

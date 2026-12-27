@@ -377,8 +377,9 @@
   50% { box-shadow: 0 0 16px rgba(255, 228, 160, 0.95); }
 }
 .pc.ready .pc-el-wrap { box-shadow: 0 0 0 1px color-mix(in srgb, var(--el) 75%, transparent), 0 0 16px color-mix(in srgb, var(--el) 45%, transparent), inset 0 0 10px color-mix(in srgb, var(--el) 42%, transparent); }
-.pc.low .pc-hp-fill { background: linear-gradient(90deg, #ff7a6a, #ffb06a); animation: lowPulse 0.9s ease-in-out infinite; }
-@keyframes lowPulse { 50% { opacity: 0.55; } }
+/* Low-HP party bars get a static warning colour + glow, not a looping opacity pulse: a continuous
+   compositor animation on this un-promoted card row costs ~0.5 ms/frame in busy scenes. */
+.pc.low .pc-hp-fill { background: linear-gradient(90deg, #ff7a6a, #ffb06a); box-shadow: 0 0 8px rgba(255, 130, 104, 0.55); }
 .pc.fainted { opacity: 0.42; filter: grayscale(0.85); }
 .pc.fainted .pc-hp-fill { width: 0 !important; }
 .pc.fainted .pc-burst { opacity: 0 !important; }
