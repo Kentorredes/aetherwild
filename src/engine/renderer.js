@@ -15,9 +15,9 @@ export const TOUCH_MAX_DPR = 1.25;
 export const GradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uSaturation: { value: 1.07 },
-    uContrast: { value: 1.035 },
-    uVignette: { value: 0.5 },
+    uSaturation: { value: 1.10 },
+    uContrast: { value: 1.05 },
+    uVignette: { value: 0.42 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -39,8 +39,8 @@ export const GradeShader = {
       col = mix(vec3(l), col, uSaturation);
       col = (col - 0.5) * uContrast + 0.5;
       // Split-tone: a whisper of warmth in the highlights, coolness in the shadows.
-      col += vec3(0.014, 0.007, -0.008) * smoothstep(0.55, 1.0, l);
-      col += vec3(-0.006, 0.0, 0.012) * (1.0 - smoothstep(0.0, 0.45, l));
+      col += vec3(0.0224, 0.0112, -0.0128) * smoothstep(0.55, 1.0, l);
+      col += vec3(-0.0096, 0.0, 0.0192) * (1.0 - smoothstep(0.0, 0.45, l));
       // Soft corner vignette (elliptical so it follows the 16:10 frame).
       vec2 q = (vUv - 0.5) * vec2(1.0, 0.82);
       float vig = smoothstep(0.86, 0.28, length(q) * 1.18);
@@ -69,7 +69,7 @@ export function createRenderer(canvas) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.15;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   // We reset manually once per frame so info.render covers the whole composer chain
   // (scene + shadow pass + bloom passes), which is what the debug perf hook reports.
@@ -94,7 +94,7 @@ export function createRenderer(canvas) {
       composer.renderTarget2.samples = samples;
     }
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.34, 0.55, 0.88);
+    bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.6, 0.82);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
     grade = new ShaderPass(GradeShader);
