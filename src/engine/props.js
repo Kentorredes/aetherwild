@@ -10,6 +10,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { injectSurfaceDetail } from './detail.js';
 import { periodicFbm } from './textures.js';
 import { smooth, displace, shade, mergeParts, starPlanes, taperedTrunk } from './meshKit.js';
+import { resolveTouchMode } from './touchMath.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -92,28 +93,36 @@ function applyUpNormals(material) {
 
 // ---------- painted card textures (canvas, generated once at boot) ----------
 function makeBladeTexture() {
+  const S = 128;
   const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
+  c.width = S;
+  c.height = S;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 64, 64);
-  // A tuft of tapering blades fanning out from the root. Near-white so the instanced
-  // grass colour tints them; slightly darker at the root for depth.
-  const blades = [[7, 0.86], [16, 1.0], [25, 0.9], [33, 1.04], [41, 0.92], [50, 0.98], [58, 0.84]];
-  for (const [bx, k] of blades) {
-    const tipX = bx + (bx - 32) * 0.62;
-    const tipY = 64 - 60 * k;
-    const grad = g.createLinearGradient(0, 64, 0, tipY);
-    grad.addColorStop(0, 'rgb(190,206,166)');
-    grad.addColorStop(0.55, 'rgb(232,242,214)');
-    grad.addColorStop(1, 'rgb(255,255,244)');
-    g.fillStyle = grad;
+  g.clearRect(0, 0, S, S);
+  // Eleven tapering blades fanning out from the root: dark at the base for depth,
+  // brightening to pale tips. Near-white so the instanced grass colour tints them.
+  const blades = [
+    [14, 0.62, -0.34, 3.0], [24, 0.8, -0.22, 3.4], [34, 0.92, -0.12, 3.8],
+    [44, 1.0, -0.04, 4.0], [54, 0.94, 0.06, 4.0], [64, 1.06, 0.0, 4.2],
+    [74, 0.9, -0.06, 4.0], [84, 0.98, 0.08, 3.8], [94, 0.86, 0.2, 3.4],
+    [104, 0.78, 0.28, 3.2], [114, 0.6, 0.36, 2.8],
+  ];
+  g.lineCap = 'round';
+  for (const [bx, k, bend, w] of blades) {
+    const baseX = 64 + (bx - 64) * 0.22;
+    const tipX = bx + (bx - 64) * 0.72;
+    const tipY = S - (S - 6) * k;
+    const grad = g.createLinearGradient(0, S, 0, tipY);
+    grad.addColorStop(0, 'rgb(96,116,82)');
+    grad.addColorStop(0.34, 'rgb(168,190,140)');
+    grad.addColorStop(0.68, 'rgb(214,234,178)');
+    grad.addColorStop(1, 'rgb(244,250,214)');
+    g.strokeStyle = grad;
+    g.lineWidth = w;
     g.beginPath();
-    g.moveTo(bx - 3.4, 66);
-    g.quadraticCurveTo(bx - 2.2 + (tipX - bx) * 0.3, (64 + tipY) / 2, tipX, tipY);
-    g.quadraticCurveTo(bx + 2.2 + (tipX - bx) * 0.3, (64 + tipY) / 2, bx + 3.4, 66);
-    g.closePath();
-    g.fill();
+    g.moveTo(baseX, S + 4);
+    g.quadraticCurveTo(baseX + (tipX - baseX) * 0.38, S - (S - tipY) * 0.56, tipX, tipY);
+    g.stroke();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -121,55 +130,135 @@ function makeBladeTexture() {
   return tex;
 }
 
-function makeFlowerTexture() {
+/** Painted flower card: 'round' cup petals, 'daisy' thin ray petals, 'bell' hanging blooms. */
+function makeFlowerTexture(kind = 'round') {
+  const S = 64;
   const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
+  c.width = S;
+  c.height = S;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 64, 64);
-  g.strokeStyle = 'rgb(150,176,120)';
-  g.lineWidth = 3;
-  g.beginPath();
-  g.moveTo(32, 64);
-  g.quadraticCurveTo(30, 48, 32, 36);
-  g.stroke();
-  const cx = 32, cy = 25;
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const px = cx + Math.cos(a) * 11;
-    const py = cy + Math.sin(a) * 11;
-    const grad = g.createRadialGradient(px, py, 0, px, py, 10);
-    grad.addColorStop(0, 'rgb(255,255,255)');
-    grad.addColorStop(0.7, 'rgb(246,246,246)');
-    grad.addColorStop(1, 'rgba(244,244,244,0)');
-    g.fillStyle = grad;
+  g.clearRect(0, 0, S, S);
+  const stem = (x0, y0, cx, cy, x1, y1, w = 2.6, col = 'rgb(132,164,104)') => {
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.lineCap = 'round';
     g.beginPath();
-    g.ellipse(px, py, 10, 7.5, a, 0, Math.PI * 2);
+    g.moveTo(x0, y0);
+    g.quadraticCurveTo(cx, cy, x1, y1);
+    g.stroke();
+  };
+  const leaf = (x, y, rot, len = 9) => {
+    g.save();
+    g.translate(x, y);
+    g.rotate(rot);
+    const lg = g.createLinearGradient(0, 0, len, 0);
+    lg.addColorStop(0, 'rgb(116,150,92)');
+    lg.addColorStop(1, 'rgb(176,204,140)');
+    g.fillStyle = lg;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.quadraticCurveTo(len * 0.5, -3.6, len, 0);
+    g.quadraticCurveTo(len * 0.5, 3.6, 0, 0);
+    g.fill();
+    g.restore();
+  };
+  const petals = (cx, cy, n, rx, ry, dist, offset = 0, inner = 'rgb(255,255,255)', outer = 'rgb(236,238,242)') => {
+    for (let i = 0; i < n; i++) {
+      const a = offset + (i / n) * Math.PI * 2;
+      const px = cx + Math.cos(a) * dist;
+      const py = cy + Math.sin(a) * dist;
+      const pg = g.createRadialGradient(px, py, 0, px, py, Math.max(rx, ry) * 1.15);
+      pg.addColorStop(0, inner);
+      pg.addColorStop(0.68, outer);
+      pg.addColorStop(1, 'rgba(230,232,236,0)');
+      g.fillStyle = pg;
+      g.beginPath();
+      g.ellipse(px, py, rx, ry, a, 0, Math.PI * 2);
+      g.fill();
+    }
+  };
+  if (kind === 'daisy') {
+    // Three airy daisies on branching stems, small and bright.
+    const heads = [[22, 24, 1.0], [42, 16, 0.88], [36, 38, 0.72]];
+    stem(32, 64, 30, 46, 22, 26, 2.4);
+    stem(32, 64, 38, 44, 42, 18, 2.2);
+    stem(30, 52, 36, 46, 36, 40, 1.8);
+    leaf(24, 54, -0.5, 8);
+    leaf(38, 56, 2.3, 8);
+    leaf(34, 44, -2.4, 6);
+    for (const [cx, cy, k] of heads) {
+      petals(cx, cy, 12, 7.2 * k, 2.6 * k, 5.6 * k, 0.2, 'rgb(255,255,255)', 'rgb(238,240,246)');
+      const cg = g.createRadialGradient(cx - 1, cy - 1, 0, cx, cy, 4.6 * k);
+      cg.addColorStop(0, 'rgb(255,236,150)');
+      cg.addColorStop(0.7, 'rgb(255,196,74)');
+      cg.addColorStop(1, 'rgb(214,140,40)');
+      g.fillStyle = cg;
+      g.beginPath();
+      g.arc(cx, cy, 4.2 * k, 0, Math.PI * 2);
+      g.fill();
+    }
+  } else if (kind === 'bell') {
+    // Arching stem with three drooping bell blooms and small leaves.
+    stem(30, 64, 20, 40, 14, 20, 2.6);
+    stem(14, 20, 22, 8, 34, 12, 2.2);
+    stem(28, 36, 32, 26, 30, 22, 2.0);
+    leaf(26, 54, 0.4, 9);
+    leaf(22, 44, 2.7, 8);
+    const bell = (x, y, k, tilt = 0) => {
+      g.save();
+      g.translate(x, y);
+      g.rotate(tilt);
+      const bg = g.createLinearGradient(0, 0, 0, 16 * k);
+      bg.addColorStop(0, 'rgb(250,250,255)');
+      bg.addColorStop(0.55, 'rgb(236,238,246)');
+      bg.addColorStop(1, 'rgb(204,210,226)');
+      g.fillStyle = bg;
+      g.beginPath();
+      g.moveTo(-2.4 * k, 0);
+      g.quadraticCurveTo(-8.4 * k, 7 * k, -7.2 * k, 15 * k);
+      g.quadraticCurveTo(-3.4 * k, 11.4 * k, 0, 15.6 * k);
+      g.quadraticCurveTo(3.4 * k, 11.4 * k, 7.2 * k, 15 * k);
+      g.quadraticCurveTo(8.4 * k, 7 * k, 2.4 * k, 0);
+      g.closePath();
+      g.fill();
+      g.fillStyle = 'rgb(232,204,120)';
+      g.beginPath();
+      g.arc(0, 15.4 * k, 1.7 * k, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    };
+    bell(14, 20, 1.05, 0.35);
+    bell(34, 12, 0.95, -0.3);
+    bell(30, 22, 0.78, -0.5);
+  } else {
+    // 'round': one lush five-petal cup bloom with a smaller bud beside it.
+    stem(32, 64, 31, 48, 32, 32, 3.0);
+    stem(30, 54, 40, 44, 44, 36, 2.0);
+    leaf(26, 56, -0.35, 10);
+    leaf(36, 50, 2.7, 9);
+    const budG = g.createRadialGradient(43, 35, 0, 44, 35, 6.5);
+    budG.addColorStop(0, 'rgb(255,255,255)');
+    budG.addColorStop(0.75, 'rgb(238,240,244)');
+    budG.addColorStop(1, 'rgba(232,234,240,0)');
+    g.fillStyle = budG;
+    g.beginPath();
+    g.ellipse(44, 35, 6.2, 5.2, -0.5, 0, Math.PI * 2);
+    g.fill();
+    petals(32, 24, 6, 12.5, 9.2, 9.2, 0.26, 'rgb(255,255,255)', 'rgb(240,240,246)');
+    petals(32, 24, 6, 8.2, 6.2, 3.4, 0.0, 'rgb(255,252,248)', 'rgb(246,238,232)');
+    const cg = g.createRadialGradient(31, 23, 0, 32, 24, 6);
+    cg.addColorStop(0, 'rgb(255,244,180)');
+    cg.addColorStop(0.65, 'rgb(255,206,92)');
+    cg.addColorStop(1, 'rgb(220,150,48)');
+    g.fillStyle = cg;
+    g.beginPath();
+    g.arc(32, 24, 5.4, 0, Math.PI * 2);
     g.fill();
   }
-  g.fillStyle = 'rgb(255,212,104)';
-  g.beginPath();
-  g.arc(cx, cy, 5.4, 0, Math.PI * 2);
-  g.fill();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
-}
-
-/** Two crossed upright quads, origin at the base, normals pointing straight up so the card is
- *  lit exactly like the ground it grows from instead of going dark on one side. */
-function crossedPlanes(w, h, upNormals = true) {
-  const a = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
-  const b = a.clone().rotateY(Math.PI / 2);
-  const geo = mergeGeometries([a, b], false);
-  a.dispose();
-  b.dispose();
-  if (upNormals) {
-    const nrm = geo.attributes.normal;
-    for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
-  }
-  return geo;
 }
 
 // ---------- smooth rebuilt tree geometry builders ----------
@@ -824,37 +913,51 @@ export function createProps(scene) {
     scene.add(arch);
   }
 
-  // ---------- Flowers (static, one instanced batch of crossed petal cards) ----------
+  // ---------- Flowers: three painted variants, one instanced star-card batch each ----------
   {
-    const flowerTex = makeFlowerTexture();
-    const flowerGeo = crossedPlanes(0.54, 0.54);
-    const flowerMat = applyUpNormals(new THREE.MeshStandardMaterial({
-      map: flowerTex, alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.95, metalness: 0, color: 0xffffff,
-    }));
-    const flowerItems = [];
+    const variants = ['round', 'daisy', 'bell'];
+    const flowerGeos = variants.map(() => {
+      const g = starPlanes(0.62, 0.62, 2);
+      const nrm = g.attributes.normal;
+      for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
+      return g;
+    });
+    const flowerMats = variants.map((kind, i) => applyUpNormals(applyWind(
+      new THREE.MeshStandardMaterial({
+        map: makeFlowerTexture(kind), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.92, metalness: 0, color: 0xffffff,
+      }),
+      { key: `aw-flower-wind-${i}`, strength: 0.075, speed: 1.55 + i * 0.12, heightRef: 0.62 },
+    )));
+    const flowerItems = [[], [], []];
     const florets = {
-      heartfield: [130, ['#fff3d6', '#ffe08a', '#ffb9c9']],
-      mirrormere: [58, ['#f4f7ff', '#bfe6ff', '#ffffff']],
-      ruinhollow: [52, ['#ffe6a8', '#fff0d0', '#f6d089']],
-      stormreach: [50, ['#d9c8ff', '#ffffff', '#c3b2ff']],
+      heartfield: [170, ['#fff3d6', '#ffe08a', '#ffb9c9', '#ffffff', '#ffd6e4']],
+      mirrormere: [80, ['#f4f7ff', '#bfe6ff', '#ffffff', '#d8ecff']],
+      ruinhollow: [70, ['#ffe6a8', '#fff0d0', '#f6d089']],
+      stormreach: [70, ['#d9c8ff', '#ffffff', '#c3b2ff']],
     };
     for (const [regionId, [count, colors]] of Object.entries(florets)) {
       for (const pt of scatterInRegion(regionId, count, { maxSlope: 0.3, minRadius: 4, radiusScale: 0.9 })) {
-        const s = 0.7 + rng() * 0.75;
-        flowerItems.push({ x: pt.x, y: pt.y - 0.02, z: pt.z, sx: s, sy: s, sz: s, ry: rng() * TAU, color: tint(colors[Math.floor(rng() * colors.length)], rng, 0.08) });
+        const s = 0.72 + rng() * 0.72;
+        const vi = Math.floor(rng() * variants.length);
+        flowerItems[vi].push({
+          x: pt.x, y: pt.y - 0.02, z: pt.z, sx: s, sy: s, sz: s, ry: rng() * TAU,
+          color: tint(colors[Math.floor(rng() * colors.length)], rng, 0.08),
+        });
       }
     }
-    if (flowerItems.length) add(makeInstanced(flowerGeo, flowerMat, flowerItems, { castShadow: false }));
+    flowerItems.forEach((items, i) => {
+      if (items.length) add(makeInstanced(flowerGeos[i], flowerMats[i], items, { castShadow: false }));
+    });
   }
 
-  // ---------- Grass: alpha-card tufts that follow the player and sway in the wind ----------
-  const GRASS_COUNT = 2400;
-  const grassGeo = crossedPlanes(0.62, 0.63);
+  // ---------- Grass: alpha-card star tufts that follow the player and sway in the wind ----------
+  const GRASS_COUNT = resolveTouchMode() ? 2400 : 4500;
+  const grassGeo = starPlanes(0.72, 0.78, 3);
   const grassMat = applyUpNormals(applyWind(
     new THREE.MeshStandardMaterial({
-      map: makeBladeTexture(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, metalness: 0, color: 0xffffff,
+      map: makeBladeTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, metalness: 0, color: 0xffffff,
     }),
-    { key: 'aw-grass-wind', strength: 0.16, speed: 1.9, heightRef: 0.63 },
+    { key: 'aw-grass-wind', strength: 0.17, speed: 1.9, heightRef: 0.78 },
   ));
   const grass = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_COUNT);
   grass.castShadow = false;
@@ -888,10 +991,13 @@ export function createProps(scene) {
       grass.setMatrixAt(n, _m);
       const reg = REGION_BY_ID[regionAt(x, z)];
       const pal = reg.palette.grass;
-      // Patchiness: clumps of slightly lighter / darker grass break the uniform carpet.
-      const patch = 0.86 + 0.24 * (Math.sin(x * 0.21 + z * 0.13) * 0.5 + 0.5);
-      const k = (0.85 + grassRng() * 0.45) * patch;
-      grassColor.setRGB(Math.min(1, pal[0] * k * 1.24), Math.min(1, pal[1] * k * 1.26), Math.min(1, pal[2] * k * 1.04));
+      // Patchiness: clumps of slightly lighter / darker grass break the uniform carpet,
+      // and a small warm/cool hue drift keeps neighbouring tufts from matching exactly.
+      const patch = 0.84 + 0.28 * (Math.sin(x * 0.21 + z * 0.13) * 0.5 + 0.5);
+      const k = (0.82 + grassRng() * 0.46) * patch;
+      const warm = 0.93 + grassRng() * 0.16;
+      const cool = 1.09 - (warm - 0.93) * 0.9;
+      grassColor.setRGB(Math.min(1, pal[0] * k * 1.28 * warm), Math.min(1, pal[1] * k * 1.30), Math.min(1, pal[2] * k * 1.06 * cool));
       grass.setColorAt(n, grassColor);
       n++;
     }
